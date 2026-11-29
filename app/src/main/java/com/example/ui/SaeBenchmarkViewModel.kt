@@ -404,7 +404,6 @@ class SaeBenchmarkViewModel(application: Application) : AndroidViewModel(applica
                     threadCount = currentSettings.threadCount,
                     supertonicSteps = currentSettings.supertonicSteps,
                     presetName = presetLabel,
-                    gptSovitsEndpointUrl = currentSettings.gptSovitsEndpointUrl,
                     gptSovitsTextLang = current.selectedLanguage,
                     emotionTag = current.selectedEmotionTag,
                 )
@@ -493,7 +492,6 @@ class SaeBenchmarkViewModel(application: Application) : AndroidViewModel(applica
                     threadCount = curSettings.threadCount,
                     supertonicSteps = curSettings.supertonicSteps,
                     presetName = presetLabel,
-                    gptSovitsEndpointUrl = curSettings.gptSovitsEndpointUrl,
                     gptSovitsTextLang = curSettings.gptSovitsTextLang,
                     onProgress = { progress ->
                         _comparisonState.update { it.copy(runState = progress) }
@@ -656,13 +654,6 @@ class SaeBenchmarkViewModel(application: Application) : AndroidViewModel(applica
     fun setPreferDarkTheme(dark: Boolean) {
         viewModelScope.launch {
             settingsStore.setPreferDarkTheme(dark)
-        }
-    }
-
-    fun setGptSovitsEndpointUrl(url: String) {
-        viewModelScope.launch {
-            settingsStore.setGptSovitsEndpointUrl(url)
-            _toastEvents.tryEmit("GPT-SoVITS bridge URL updated.")
         }
     }
 

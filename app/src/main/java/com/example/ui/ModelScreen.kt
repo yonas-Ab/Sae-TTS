@@ -228,6 +228,13 @@ fun ModelScreen(
                                 Text("Missing: $file", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
                             }
                         }
+                        status?.runtimeNote?.let { note ->
+                            Text(
+                                text = note,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.tertiary,
+                            )
+                        }
                     }
                 }
             }
@@ -310,14 +317,16 @@ fun ModelScreen(
                                 }
                             }
                             isInstalled -> {
+                                val isReady = status?.isRuntimeReady != false
                                 Button(
                                     onClick = onLoad,
+                                    enabled = isReady,
                                     modifier = Modifier
                                         .weight(1f)
                                         .defaultMinSize(minHeight = 48.dp)
                                         .testTag("detail_load_button"),
                                 ) {
-                                    Text("Load Model")
+                                    Text(if (isReady) "Load Model" else "Needs onnx/ Files")
                                 }
                                 OutlinedButton(
                                     onClick = onDelete,

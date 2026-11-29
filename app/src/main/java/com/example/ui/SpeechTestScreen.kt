@@ -65,7 +65,6 @@ fun SpeechTestScreen(
     engineState: EngineState,
     playbackState: PlaybackState,
     supertonicSteps: Int,
-    gptSovitsEndpointUrl: String,
     onSelectModel: (TtsModelId) -> Unit,
     onSelectSpeaker: (TtsModelId, Int) -> Unit,
     onSelectEmotionTag: (String, Boolean) -> Unit,
@@ -86,6 +85,7 @@ fun SpeechTestScreen(
     val selectedSpec = ModelManifest.byId(uiState.selectedModelId)
     val selectedStatus = modelStatuses[uiState.selectedModelId]
     val isInstalled = selectedStatus?.isInstalled == true
+    val isRuntimeReady = selectedStatus?.isRuntimeReady == true
 
     val speakers = if (engineState is EngineState.Loaded && engineState.modelId == uiState.selectedModelId) {
         engineState.speakers
@@ -257,9 +257,18 @@ fun SpeechTestScreen(
                         }
 
                         Text(
-                            text = "GPT-SoVITS Bridge: $gptSovitsEndpointUrl (configure in Settings; falls back to neutral1 if tag unknown)",
+                            text = when {
+                                isRuntimeReady -> "100% Offline ONNX Runtime ready • Routes 【emotion】 tags (defaults to neutral1)"
+                                isInstalled -> selectedStatus?.runtimeNote
+                                    ?: "Weights saved offline. Add exported .onnx graphs into mekahime-amika/onnx/ via Import Folder to run offline on-device."
+                                else -> "Download or import mekahime-amika (including onnx/*.onnx graphs) on the Models tab for offline synthesis."
+                            },
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = if (isInstalled && !isRuntimeReady) {
+                                MaterialTheme.colorScheme.tertiary
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
                         )
                     }
 
@@ -391,7 +400,7 @@ fun SpeechTestScreen(
                     ) {
                         Button(
                             onClick = onSynthesize,
-                            enabled = isInstalled && !uiState.isSynthesizing && uiState.inputText.isNotBlank(),
+                            enabled = isInstalled && isRuntimeReady && !uiState.isSynthesizing && uiState.inputText.isNotBlank(),
                             modifier = Modifier
                                 .weight(1f)
                                 .defaultMinSize(minHeight = 48.dp)
@@ -408,7 +417,13 @@ fun SpeechTestScreen(
                             } else {
                                 Icon(Icons.Filled.GraphicEq, contentDescription = "Generate speech", modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text(if (isInstalled) "Generate & Play" else "Model Not Installed")
+                                Text(
+                                    when {
+                                        !isInstalled -> "Model Not Installed"
+                                        !isRuntimeReady -> "Needs ONNX Export in onnx/"
+                                        else -> "Generate & Play"
+                                    },
+                                )
                             }
                         }
 

@@ -118,6 +118,68 @@ class ExampleUnitTest {
         assertEquals(3, BenchmarkPresets.comparisonPresets.size)
     }
 
+    @Test
+    fun gptSovitsOfflineFrontendTokenizesEnJaZhWithoutNetwork() {
+        val symbolToId = mapOf(
+            "UNK" to 0L,
+            "," to 1L,
+            "." to 2L,
+            "HH" to 10L,
+            "EH1" to 11L,
+            "L" to 12L,
+            "AO1" to 13L,
+            "k" to 20L,
+            "o" to 21L,
+            "N" to 22L,
+            "n" to 23L,
+            "i" to 24L,
+            "ch" to 25L,
+            "a" to 26L,
+            "ni3" to 30L,
+            "h" to 31L,
+            "ao3" to 32L,
+        )
+        val frontend = com.example.tts.GptSovitsTextFrontend(
+            symbolToId = symbolToId,
+            enLexicon = mapOf("hello" to listOf("HH", "EH1", "L", "AO1")),
+            zhCharPinyin = mapOf("你" to listOf("n", "i3"), "好" to listOf("h", "ao3")),
+        )
+        val enOut = frontend.encode("Hello.", "en")
+        assertEquals(listOf(10L, 11L, 12L, 13L, 2L), enOut.phonemeIds.toList())
+
+        val jaOut = frontend.encode("こんにちは", "ja")
+        assertTrue(jaOut.symbols.containsAll(listOf("k", "o", "N", "n", "i", "ch", "a")))
+
+        val zhOut = frontend.encode("你好。", "zh")
+        assertTrue(zhOut.symbols.containsAll(listOf("n", "i3", "h", "ao3", ".")))
+    }
+
+    @Test
+    fun gptSovitsOnnxBundleDetectsMissingAndReadyFilesOffline() {
+        val tmpDir = Files.createTempDirectory("sae_onnx_bundle_test").toFile()
+        try {
+            val missingBundle = com.example.tts.GptSovitsTtsEngine.inspectOnnxBundle(tmpDir)
+            assertFalse(missingBundle.isReady)
+            assertEquals(6, missingBundle.missingFiles.size)
+
+            val onnxDir = File(tmpDir, "onnx").apply { mkdirs() }
+            listOf(
+                "cnhubert.onnx",
+                "t2s_encoder.onnx",
+                "t2s_first_stage_decoder.onnx",
+                "t2s_stage_decoder.onnx",
+                "vits.onnx",
+                "symbols.json",
+            ).forEach { File(onnxDir, it).writeText("dummy") }
+
+            val readyBundle = com.example.tts.GptSovitsTtsEngine.inspectOnnxBundle(tmpDir)
+            assertTrue(readyBundle.isReady)
+            assertTrue(readyBundle.missingFiles.isEmpty())
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
     private fun writeSilenceWav(file: File, sampleRate: Int, durationSec: Double) {
         val numFrames = (sampleRate * durationSec).toInt()
         val dataSize = numFrames * 2

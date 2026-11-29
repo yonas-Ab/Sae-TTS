@@ -10,6 +10,8 @@ import java.io.File
 data class InstalledModelStatus(
     val spec: TtsModelSpec,
     val isInstalled: Boolean,
+    val isRuntimeReady: Boolean = isInstalled,
+    val runtimeNote: String? = null,
     val installedSizeBytes: Long,
     val modelDirectory: File,
     val partialDownloadBytes: Long,
@@ -266,6 +268,8 @@ class ModelRepository(private val context: Context) {
             return InstalledModelStatus(
                 spec = spec,
                 isInstalled = false,
+                isRuntimeReady = false,
+                runtimeNote = null,
                 installedSizeBytes = 0L,
                 modelDirectory = dir,
                 partialDownloadBytes = partialBytes,
@@ -333,16 +337,40 @@ class ModelRepository(private val context: Context) {
                 } else {
                     missing += "references/*.wav"
                 }
+
+                val onnxBundle = com.example.tts.GptSovitsTtsEngine.inspectOnnxBundle(dir)
+                if (onnxBundle.isReady) {
+                    verified += "onnx/ offline runtime bundle (${onnxBundle.onnxDir.listFiles()?.size ?: 0} files)"
+                }
             }
         }
 
         val totalSize = calculateDirectorySize(dir)
         val minSizeBytes = if (spec.id == TtsModelId.MEKAHIME_AMIKA) 10_000_000L else 1_000_000L
-        val installed = missing.isEmpty() && totalSize > minSizeBytes
+        val installed: Boolean
+        val runtimeReady: Boolean
+        var runtimeNote: String? = null
+
+        if (spec.id == TtsModelId.MEKAHIME_AMIKA) {
+            val onnxBundle = com.example.tts.GptSovitsTtsEngine.inspectOnnxBundle(dir)
+            val hasRefs = File(dir, "references/emotions.json").exists() &&
+                (File(dir, "references").listFiles()?.any { it.isFile && it.extension.equals("wav", true) } == true)
+            installed = ((missing.isEmpty() && totalSize > minSizeBytes) || (onnxBundle.isReady && hasRefs && totalSize > minSizeBytes))
+            runtimeReady = onnxBundle.isReady && hasRefs
+            if (installed && !runtimeReady) {
+                runtimeNote = "Offline weights & 69 emotion refs are saved, but offline execution requires exported .onnx graphs in onnx/ (missing: ${onnxBundle.missingFiles.joinToString()}). Export once via scripts/export_mekahime_amika_onnx.py."
+                missing += onnxBundle.missingFiles
+            }
+        } else {
+            installed = missing.isEmpty() && totalSize > minSizeBytes
+            runtimeReady = installed
+        }
 
         return InstalledModelStatus(
             spec = spec,
             isInstalled = installed,
+            isRuntimeReady = runtimeReady,
+            runtimeNote = runtimeNote,
             installedSizeBytes = totalSize,
             modelDirectory = dir,
             partialDownloadBytes = partialBytes,

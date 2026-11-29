@@ -26,7 +26,6 @@ class BenchmarkRunner(
         threadCount: Int,
         supertonicSteps: Int,
         presetName: String,
-        gptSovitsEndpointUrl: String = "http://127.0.0.1:9880",
         gptSovitsTextLang: String = "en",
         emotionTag: String? = null,
     ): Result<MeasuredSynthesisResult> {
@@ -40,7 +39,6 @@ class BenchmarkRunner(
             speed = speed,
             threadCount = threadCount,
             supertonicSteps = supertonicSteps,
-            gptSovitsEndpointUrl = gptSovitsEndpointUrl,
             gptSovitsTextLang = gptSovitsTextLang,
             emotionTag = emotionTag,
             releaseAfter = false,
@@ -54,7 +52,6 @@ class BenchmarkRunner(
         threadCount: Int,
         supertonicSteps: Int,
         presetName: String,
-        gptSovitsEndpointUrl: String = "http://127.0.0.1:9880",
         gptSovitsTextLang: String = "en",
         onProgress: (ComparisonRunState.Running) -> Unit,
     ): ComparisonRunState {
@@ -66,8 +63,10 @@ class BenchmarkRunner(
         for ((modelId, speakerId) in modelsAndSpeakers) {
             val spec = ModelManifest.byId(modelId)
             val status = modelRepository.inspectModel(spec)
-            if (status.isInstalled) {
+            if (status.isInstalled && status.isRuntimeReady) {
                 installedQueue += modelId to speakerId
+            } else if (status.isInstalled) {
+                skipped[modelId] = "Needs offline ONNX export in onnx/"
             } else {
                 skipped[modelId] = "Not installed"
             }
@@ -104,7 +103,6 @@ class BenchmarkRunner(
                     speed = speed,
                     threadCount = threadCount,
                     supertonicSteps = supertonicSteps,
-                    gptSovitsEndpointUrl = gptSovitsEndpointUrl,
                     gptSovitsTextLang = gptSovitsTextLang,
                     emotionTag = null,
                     releaseAfter = true,
@@ -144,7 +142,6 @@ class BenchmarkRunner(
         speed: Float,
         threadCount: Int,
         supertonicSteps: Int,
-        gptSovitsEndpointUrl: String,
         gptSovitsTextLang: String,
         emotionTag: String?,
         releaseAfter: Boolean,
@@ -158,7 +155,6 @@ class BenchmarkRunner(
         val extraParams = when (modelId) {
             TtsModelId.SUPERTONIC_3_INT8 -> mapOf("num_steps" to supertonicSteps.toString(), "lang" to "en")
             TtsModelId.MEKAHIME_AMIKA -> buildMap {
-                put("endpoint_url", gptSovitsEndpointUrl)
                 put("text_lang", gptSovitsTextLang)
                 if (!emotionTag.isNullOrBlank()) put("emotion_tag", emotionTag)
             }

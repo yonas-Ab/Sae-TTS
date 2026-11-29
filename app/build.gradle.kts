@@ -70,6 +70,11 @@ android {
     buildConfig = true
   }
   testOptions { unitTests { isIncludeAndroidResources = true } }
+  packaging {
+    jniLibs {
+      pickFirsts += "**/libonnxruntime.so"
+    }
+  }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
@@ -134,6 +139,7 @@ dependencies {
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
   implementation(libs.commons.compress)
+  implementation(libs.onnxruntime.android)
   implementation(files("libs/sherpa-onnx-1.12.36.aar"))
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)

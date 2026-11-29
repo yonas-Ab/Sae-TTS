@@ -136,9 +136,13 @@ fun HomeScreen(
                                 appendLine("│   ├── MekaHime_Amika.ckpt")
                                 appendLine("│   ├── MekaHime_Amika.pth")
                                 appendLine("│   ├── character.json")
-                                appendLine("│   └── references/")
-                                appendLine("│       ├── emotions.json")
-                                appendLine("│       └── *.wav")
+                                appendLine("│   ├── references/ (emotions.json + *.wav)")
+                                appendLine("│   └── onnx/ (exported for offline Android)")
+                                appendLine("│       ├── cnhubert.onnx, symbols.json")
+                                appendLine("│       ├── t2s_encoder.onnx")
+                                appendLine("│       ├── t2s_first_stage_decoder.onnx")
+                                appendLine("│       ├── t2s_stage_decoder.onnx")
+                                appendLine("│       └── vits.onnx (+ sv_emb.onnx)")
                                 append("└── shared/lexicon-en-us.txt (optional)")
                             },
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
@@ -596,6 +600,11 @@ private fun ModelBenchmarkCard(
                         containerColor = MaterialTheme.colorScheme.secondaryContainer,
                         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                     )
+                    isInstalled && status?.isRuntimeReady == false -> StatusPill(
+                        text = "NEEDS ONNX",
+                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                    )
                     isInstalled -> StatusPill(
                         text = "INSTALLED",
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -619,6 +628,14 @@ private fun ModelBenchmarkCard(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+
+            status?.runtimeNote?.let { note ->
+                Text(
+                    text = note,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.tertiary,
+                )
+            }
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -754,9 +771,10 @@ private fun ModelBenchmarkCard(
                                 Text("Unload")
                             }
                         } else {
+                            val isReady = status?.isRuntimeReady != false
                             Button(
                                 onClick = onLoad,
-                                enabled = !isLoadingThis && engineState !is EngineState.Synthesizing,
+                                enabled = isReady && !isLoadingThis && engineState !is EngineState.Synthesizing,
                                 modifier = Modifier
                                     .weight(1f)
                                     .defaultMinSize(minHeight = 48.dp)
@@ -773,7 +791,7 @@ private fun ModelBenchmarkCard(
                                 } else {
                                     Icon(Icons.Filled.PlayCircleOutline, contentDescription = "Load model", modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Load Model")
+                                    Text(if (isReady) "Load Model" else "Needs onnx/ Files")
                                 }
                             }
                         }

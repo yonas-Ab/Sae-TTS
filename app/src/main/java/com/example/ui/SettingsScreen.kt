@@ -59,16 +59,12 @@ fun SettingsScreen(
     onThreadCountChange: (Int) -> Unit,
     onSupertonicStepsChange: (Int) -> Unit,
     onThemeToggle: (Boolean) -> Unit,
-    onGptSovitsEndpointSave: (String) -> Unit,
     onGptSovitsLangChange: (String) -> Unit,
     onClearAudioCache: () -> Unit,
     onDownloadSharedLexicon: () -> Unit,
     onPhonemeTextChange: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var endpointDraft by remember(settings.gptSovitsEndpointUrl) {
-        mutableStateOf(settings.gptSovitsEndpointUrl)
-    }
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
@@ -169,43 +165,31 @@ fun SettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.Hub, contentDescription = "GPT-SoVITS Bridge", modifier = Modifier.size(18.dp))
+                        Icon(Icons.Filled.Hub, contentDescription = "Offline GPT-SoVITS ONNX", modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("MekaHime Amika GPT-SoVITS Bridge", style = MaterialTheme.typography.titleMedium)
+                        Text("MekaHime Amika (Offline ONNX)", style = MaterialTheme.typography.titleMedium)
                     }
                     Text(
-                        text = "PyTorch .ckpt/.pth weights run via scripts/gpt_sovits_bridge_server.py (LAN URL or adb reverse tcp:9880 tcp:9880).",
+                        text = "Runs 100% offline on-device via ONNX Runtime using exported graphs in .Sae-tts/models/mekahime-amika/onnx/ (convert raw .ckpt/.pth once via scripts/export_mekahime_amika_onnx.py).",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    OutlinedTextField(
-                        value = endpointDraft,
-                        onValueChange = { endpointDraft = it },
-                        label = { Text("Bridge HTTP Endpoint URL") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("gptsovits_endpoint_input"),
+                    Text(
+                        text = "Default Synthesis Language:",
+                        style = MaterialTheme.typography.bodyMedium,
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Button(
-                            onClick = { onGptSovitsEndpointSave(endpointDraft) },
-                            modifier = Modifier
-                                .defaultMinSize(minHeight = 48.dp)
-                                .testTag("save_gptsovits_endpoint_button"),
-                        ) {
-                            Text("Save Endpoint")
-                        }
                         listOf("en" to "EN", "ja" to "JA", "zh" to "ZH").forEach { (code, shortLabel) ->
                             FilterChip(
                                 selected = settings.gptSovitsTextLang == code,
                                 onClick = { onGptSovitsLangChange(code) },
                                 label = { Text(shortLabel) },
                                 modifier = Modifier
+                                    .weight(1f)
                                     .defaultMinSize(minHeight = 48.dp)
                                     .testTag("settings_amika_lang_$code"),
                             )
