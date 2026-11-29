@@ -4,6 +4,7 @@ enum class TtsModelId(val storageFolderName: String) {
     KITTEN_NANO_V08("kitten-nano-en-v0_8-int8"),
     KOKORO_EN_V019("kokoro-int8-en-v0_19"),
     SUPERTONIC_3_INT8("supertonic-3-tts-int8"),
+    MEKAHIME_AMIKA("mekahime-amika"),
 }
 
 data class SpeakerProfile(
@@ -157,7 +158,39 @@ object ModelManifest {
         ),
     )
 
-    val allModels: List<TtsModelSpec> = listOf(kittenNano, kokoroEn, supertonic3)
+    val mekahimeAmika = TtsModelSpec(
+        id = TtsModelId.MEKAHIME_AMIKA,
+        identifier = "MekaHime_Amika",
+        version = "v2ProPlus",
+        displayName = "MekaHime Amika (GPT-SoVITS)",
+        roleTag = "GPT-SoVITS v2ProPlus • 69 Emotions",
+        family = "GPT-SoVITS v2ProPlus (.ckpt + .pth)",
+        description = "Expressive multilingual character TTS (Sakurai Mika / Amika) supporting EN/JA/ZH and 69 【emotion】 tags via references/emotions.json. Uses GPT-SoVITS bridge endpoint because raw .ckpt/.pth PyTorch weights cannot execute natively inside sherpa-onnx on Android.",
+        licenseName = "MekaHime Personal / 18+ Non-Commercial",
+        licenseDetails = "MekaHime Inc. OpenAmika voice weights: personal/hobbyist 18+ use only; no redistribution, resale, or model distillation.",
+        archiveUrl = "https://huggingface.co/MekaHime/MekaHime_Amika",
+        docsUrl = "https://huggingface.co/MekaHime/MekaHime_Amika",
+        approxDownloadMb = 1150,
+        approxDiskMb = 1200,
+        minExpectedArchiveBytes = 100_000_000L,
+        nominalSampleRate = 32000,
+        isStreamingSupported = false,
+        supportsSpeedControl = true,
+        supportsEmotionConditioning = true,
+        expressivenessNote = "Routes 【emotion】 tags (e.g. 【happy2】Hello!) via references/emotions.json (default neutral1) across EN/JA/ZH using Chinese reference transcripts.",
+        defaultSpeakers = listOf(
+            SpeakerProfile(0, "MekaHime Amika", "Sakurai Mika • GPT-SoVITS v2ProPlus • 69 emotions"),
+        ),
+        expectedArchiveTopDir = "MekaHime_Amika",
+        requiredRelativeFiles = listOf(
+            "MekaHime_Amika.ckpt",
+            "MekaHime_Amika.pth",
+            "character.json",
+            "references/emotions.json",
+        ),
+    )
+
+    val allModels: List<TtsModelSpec> = listOf(kittenNano, kokoroEn, supertonic3, mekahimeAmika)
 
     fun byId(id: TtsModelId): TtsModelSpec = allModels.first { it.id == id }
     fun byIdentifier(identifier: String): TtsModelSpec? = allModels.firstOrNull { it.identifier == identifier }

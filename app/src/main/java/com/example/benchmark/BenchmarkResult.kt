@@ -39,6 +39,10 @@ data class MeasuredSynthesisResult(
     val wavFilePath: String,
     val samples: FloatArray,
     val backendInfo: String,
+    val rssPeakDuringGenMb: Double? = null,
+    val rssPeakDeltaMb: Double? = null,
+    val resolvedEmotionTag: String? = null,
+    val textLang: String? = null,
 )
 
 sealed class ComparisonRunState {

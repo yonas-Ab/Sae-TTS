@@ -10,6 +10,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "benchmarks")
@@ -40,6 +42,8 @@ data class BenchmarkEntity(
     val rssDeltaMb: Double?,
     val wavFilePath: String?,
     val createdAtMs: Long,
+    val rssPeakDuringGenMb: Double? = null,
+    val emotionTag: String? = null,
 )
 
 @Entity(tableName = "subjective_ratings")
@@ -94,7 +98,7 @@ interface SubjectiveRatingDao {
 
 @Database(
     entities = [BenchmarkEntity::class, SubjectiveRatingEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class BenchmarkDatabase : RoomDatabase() {
@@ -102,6 +106,13 @@ abstract class BenchmarkDatabase : RoomDatabase() {
     abstract fun subjectiveRatingDao(): SubjectiveRatingDao
 
     companion object {
+        val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE benchmarks ADD COLUMN rssPeakDuringGenMb REAL")
+                db.execSQL("ALTER TABLE benchmarks ADD COLUMN emotionTag TEXT")
+            }
+        }
+
         @Volatile
         private var INSTANCE: BenchmarkDatabase? = null
 
@@ -111,7 +122,10 @@ abstract class BenchmarkDatabase : RoomDatabase() {
                     context.applicationContext,
                     BenchmarkDatabase::class.java,
                     "sae_tts_benchmark.db",
-                ).build().also { INSTANCE = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }

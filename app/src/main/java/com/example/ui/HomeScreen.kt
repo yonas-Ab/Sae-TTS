@@ -30,6 +30,10 @@ import androidx.compose.material.icons.filled.PlayCircleOutline
 import androidx.compose.material.icons.filled.SdStorage
 import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.DriveFolderUpload
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -43,7 +47,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -82,10 +92,85 @@ fun HomeScreen(
     onOpenModelDetails: (TtsModelId) -> Unit,
     onVerifyAllModels: () -> Unit,
     onClearAllPartials: () -> Unit,
+    onImportFromFolder: () -> Unit,
     onDownloadLexicon: () -> Unit,
     onDeleteLexicon: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var showFolderGuide by remember { mutableStateOf(false) }
+
+    if (showFolderGuide) {
+        AlertDialog(
+            onDismissRequest = { showFolderGuide = false },
+            title = { Text(".Sae-tts/models Folder Structure") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "Copy your existing models into Internal storage/.Sae-tts/models (or pick that folder via Import) so you don't re-download:",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = buildString {
+                                appendLine("Internal storage/.Sae-tts/models/")
+                                appendLine("├── kitten-nano-en-v0_8-int8/")
+                                appendLine("│   ├── *.onnx, voices.bin, tokens.txt")
+                                appendLine("│   └── espeak-ng-data/ (or lexicon)")
+                                appendLine("├── kokoro-int8-en-v0_19/")
+                                appendLine("│   ├── model.int8.onnx, voices.bin, tokens.txt")
+                                appendLine("│   └── espeak-ng-data/")
+                                appendLine("├── supertonic-3-tts-int8/")
+                                appendLine("│   ├── duration_predictor.int8.onnx")
+                                appendLine("│   ├── text_encoder.int8.onnx")
+                                appendLine("│   ├── vector_estimator.int8.onnx")
+                                appendLine("│   ├── vocoder.int8.onnx")
+                                appendLine("│   └── tts.json, unicode_indexer.bin, voice.bin")
+                                appendLine("├── mekahime-amika/")
+                                appendLine("│   ├── MekaHime_Amika.ckpt")
+                                appendLine("│   ├── MekaHime_Amika.pth")
+                                appendLine("│   ├── character.json")
+                                appendLine("│   └── references/")
+                                appendLine("│       ├── emotions.json")
+                                appendLine("│       └── *.wav")
+                                append("└── shared/lexicon-en-us.txt (optional)")
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                            modifier = Modifier.padding(10.dp),
+                        )
+                    }
+                    Text(
+                        text = "App runtime folder: ${storageSummary.modelsRootPath}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showFolderGuide = false
+                        onImportFromFolder()
+                    },
+                    modifier = Modifier.testTag("guide_import_folder_button"),
+                ) {
+                    Text("Import Folder")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showFolderGuide = false }) {
+                    Text("Close")
+                }
+            },
+        )
+    }
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
@@ -100,6 +185,8 @@ fun HomeScreen(
                 threadCount = threadCount,
                 onVerifyAll = onVerifyAllModels,
                 onClearPartials = onClearAllPartials,
+                onImportFolder = onImportFromFolder,
+                onShowFolderGuide = { showFolderGuide = true },
                 onUnloadEngine = onUnloadModel,
                 modifier = Modifier.widthIn(max = 720.dp),
             )
@@ -169,6 +256,8 @@ private fun ModelStorageManagerCard(
     threadCount: Int,
     onVerifyAll: () -> Unit,
     onClearPartials: () -> Unit,
+    onImportFolder: () -> Unit,
+    onShowFolderGuide: () -> Unit,
     onUnloadEngine: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -243,10 +332,45 @@ private fun ModelStorageManagerCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                text = storageSummary.modelsRootPath.ifBlank { "Android/data/<package>/files/models" },
+                text = "Models dir: ${storageSummary.modelsRootPath.ifBlank { ".Sae-tts/models" }}",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary,
             )
+            if (storageSummary.visibleCopyHintPath.isNotBlank()) {
+                Text(
+                    text = "Copy existing models to Internal storage/.Sae-tts/models then tap Import Folder.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(
+                    onClick = onImportFolder,
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("import_models_folder_button"),
+                ) {
+                    Icon(Icons.Filled.DriveFolderUpload, contentDescription = "Import .Sae-tts/models", modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Import Folder")
+                }
+                OutlinedButton(
+                    onClick = onShowFolderGuide,
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("folder_structure_guide_button"),
+                ) {
+                    Icon(Icons.Filled.Info, contentDescription = "Folder Structure", modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Folder Layout")
+                }
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

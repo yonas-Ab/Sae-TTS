@@ -31,7 +31,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material.icons.filled.Hub
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -54,11 +59,16 @@ fun SettingsScreen(
     onThreadCountChange: (Int) -> Unit,
     onSupertonicStepsChange: (Int) -> Unit,
     onThemeToggle: (Boolean) -> Unit,
+    onGptSovitsEndpointSave: (String) -> Unit,
+    onGptSovitsLangChange: (String) -> Unit,
     onClearAudioCache: () -> Unit,
     onDownloadSharedLexicon: () -> Unit,
     onPhonemeTextChange: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var endpointDraft by remember(settings.gptSovitsEndpointUrl) {
+        mutableStateOf(settings.gptSovitsEndpointUrl)
+    }
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
@@ -141,6 +151,65 @@ fun SettingsScreen(
                             onCheckedChange = onThemeToggle,
                             modifier = Modifier.testTag("dark_theme_switch"),
                         )
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 720.dp),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Hub, contentDescription = "GPT-SoVITS Bridge", modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("MekaHime Amika GPT-SoVITS Bridge", style = MaterialTheme.typography.titleMedium)
+                    }
+                    Text(
+                        text = "PyTorch .ckpt/.pth weights run via scripts/gpt_sovits_bridge_server.py (LAN URL or adb reverse tcp:9880 tcp:9880).",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = endpointDraft,
+                        onValueChange = { endpointDraft = it },
+                        label = { Text("Bridge HTTP Endpoint URL") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("gptsovits_endpoint_input"),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Button(
+                            onClick = { onGptSovitsEndpointSave(endpointDraft) },
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("save_gptsovits_endpoint_button"),
+                        ) {
+                            Text("Save Endpoint")
+                        }
+                        listOf("en" to "EN", "ja" to "JA", "zh" to "ZH").forEach { (code, shortLabel) ->
+                            FilterChip(
+                                selected = settings.gptSovitsTextLang == code,
+                                onClick = { onGptSovitsLangChange(code) },
+                                label = { Text(shortLabel) },
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("settings_amika_lang_$code"),
+                            )
+                        }
                     }
                 }
             }

@@ -7,5 +7,6 @@ object TtsEngineFactory {
         TtsModelId.KITTEN_NANO_V08 -> KittenTtsEngine()
         TtsModelId.KOKORO_EN_V019 -> KokoroTtsEngine()
         TtsModelId.SUPERTONIC_3_INT8 -> SupertonicTtsEngine()
+        TtsModelId.MEKAHIME_AMIKA -> GptSovitsTtsEngine()
     }
 }

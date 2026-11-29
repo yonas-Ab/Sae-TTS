@@ -297,7 +297,12 @@ fun HistoryScreen(
                                 append("Init: ${formatMs(item.initTimeMs)} (${if (item.isColdInit) "cold" else "warm"})")
                                 append(" • Synth: ${formatMs(item.synthesisTimeMs)}")
                                 append(" • Audio: ${formatMs(item.audioDurationMs)}")
-                                item.rssAfterMb?.let { append(" • RSS: ${String.format(Locale.US, "%.0f MB", it)}") }
+                                (item.rssPeakDuringGenMb ?: item.rssAfterMb)?.let {
+                                    append(" • Peak RAM: ${String.format(Locale.US, "%.1f MB", it)}")
+                                }
+                                if (!item.emotionTag.isNullOrBlank()) {
+                                    append(" • 【${item.emotionTag}】")
+                                }
                             },
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary,

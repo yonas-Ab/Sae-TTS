@@ -10,16 +10,19 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import com.example.tts.GptSovitsManifestParser
 import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
+import org.json.JSONArray
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
@@ -82,9 +85,18 @@ class ModelDownloadManager(
 
         val job = scope.launch(Dispatchers.IO) {
             try {
-                executeDownloadAndInstall(spec, effectiveUrl)
+                if (spec.id == TtsModelId.MEKAHIME_AMIKA && !effectiveUrl.endsWith(".tar.bz2", ignoreCase = true)) {
+                    executeHuggingFaceRepoDownload(spec, effectiveUrl)
+                } else {
+                    executeDownloadAndInstall(spec, effectiveUrl)
+                }
             } catch (_: CancellationException) {
-                val partialSize = repository.getPartialArchiveFile(spec.id).takeIf { it.exists() }?.length() ?: 0L
+                val partialSize = if (spec.id == TtsModelId.MEKAHIME_AMIKA) {
+                    val staging = File(repository.getModelsRootDir(), ".staging-${spec.id.storageFolderName}")
+                    if (staging.exists()) repository.calculateDirectorySize(staging) else 0L
+                } else {
+                    repository.getPartialArchiveFile(spec.id).takeIf { it.exists() }?.length() ?: 0L
+                }
                 updatePhase(spec.id, DownloadPhase.Cancelled(partialSize))
             } catch (e: Exception) {
                 updatePhase(
@@ -159,6 +171,194 @@ class ModelDownloadManager(
             _lexiconState.value = "Failed: ${e.message}"
             Result.failure(e)
         }
+    }
+
+    private suspend fun executeHuggingFaceRepoDownload(spec: TtsModelSpec, repoUrl: String) {
+        updatePhase(spec.id, DownloadPhase.Checking)
+
+        if (!repository.hasEnoughStorageFor(spec)) {
+            val availMb = repository.getAvailableStorageBytes() / (1024 * 1024)
+            val neededMb = spec.approxDiskMb + 64
+            throw IOException("Insufficient storage: $availMb MB available, need at least $neededMb MB for MekaHime_Amika.")
+        }
+
+        val repoId = extractHuggingFaceRepoId(repoUrl)
+        val treeUrl = "https://huggingface.co/api/models/$repoId/tree/main?recursive=true"
+        val treeCall = client.newCall(Request.Builder().url(treeUrl).build())
+        activeCalls[spec.id] = treeCall
+
+        data class HfFileEntry(val path: String, val size: Long)
+        val filesToFetch = mutableListOf<HfFileEntry>()
+
+        treeCall.execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IOException("Failed to fetch HuggingFace file tree (HTTP ${response.code}) for $repoId.")
+            }
+            val bodyStr = response.body?.string() ?: throw IOException("Empty HuggingFace tree response.")
+            val arr = JSONArray(bodyStr)
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                if (obj.optString("type") != "file") continue
+                val relPath = obj.optString("path").replace('\\', '/').trimStart('/')
+                if (relPath.isEmpty() || relPath.contains("..")) continue
+                // Mirror snapshot_download(..., ignore_patterns=["live2d/*"])
+                if (relPath == "live2d" || relPath.startsWith("live2d/")) continue
+                val size = obj.optLong("size", 0L).coerceAtLeast(0L)
+                filesToFetch += HfFileEntry(relPath, size)
+            }
+        }
+
+        if (filesToFetch.isEmpty()) {
+            throw IOException("No downloadable voice files found in $repoId (after excluding live2d/*).")
+        }
+
+        val stagingDir = File(repository.getModelsRootDir(), ".staging-${spec.id.storageFolderName}")
+        stagingDir.mkdirs()
+        val canonicalRoot = stagingDir.canonicalPath
+
+        val totalKnownBytes = filesToFetch.sumOf { it.size }.takeIf { it > 0L } ?: -1L
+        var aggregateDownloaded = 0L
+        val windowStartNsInit = System.nanoTime()
+        var windowStartNs = windowStartNsInit
+        var windowBytes = 0L
+        var smoothedSpeed = 0.0
+        var lastEmitMs = 0L
+        val buffer = ByteArray(64 * 1024)
+
+        for (entry in filesToFetch) {
+            if (!coroutineContext.isActive) {
+                throw CancellationException("Download cancelled.")
+            }
+            val outFile = File(stagingDir, entry.path)
+            val canonicalOut = outFile.canonicalPath
+            if (canonicalOut != canonicalRoot && !canonicalOut.startsWith("$canonicalRoot${File.separator}")) {
+                throw SecurityException("Blocked unsafe path traversal entry: ${entry.path}")
+            }
+            outFile.parentFile?.mkdirs()
+
+            // Reuse complete file in staging if resuming an interrupted HF download
+            if (outFile.exists() && entry.size > 0L && outFile.length() == entry.size) {
+                aggregateDownloaded += outFile.length()
+                continue
+            }
+
+            val encodedPath = entry.path.split("/").joinToString("/") { segment ->
+                URLEncoder.encode(segment, "UTF-8").replace("+", "%20")
+            }
+            val fileUrl = "https://huggingface.co/$repoId/resolve/main/$encodedPath"
+            val partFile = File(outFile.parentFile, "${outFile.name}.part")
+            val existingPart = if (partFile.exists()) partFile.length() else 0L
+            if (existingPart > 0L && entry.size > 0L && existingPart > entry.size) {
+                partFile.delete()
+            }
+            val resumeOffset = if (partFile.exists()) partFile.length() else 0L
+
+            val reqBuilder = Request.Builder()
+                .url(fileUrl)
+                .header("Accept-Encoding", "identity")
+            if (resumeOffset > 0L) {
+                reqBuilder.header("Range", "bytes=$resumeOffset-")
+            }
+
+            val fileCall = client.newCall(reqBuilder.build())
+            activeCalls[spec.id] = fileCall
+            fileCall.execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    throw IOException("HTTP ${resp.code} downloading ${entry.path}")
+                }
+                val isPartial = resp.code == 206
+                val fileStartBytes = if (isPartial) resumeOffset else 0L
+                if (!isPartial && resumeOffset > 0L) {
+                    partFile.delete()
+                }
+                aggregateDownloaded += fileStartBytes
+                val body = resp.body ?: throw IOException("Empty stream for ${entry.path}")
+                FileOutputStream(partFile, isPartial).use { fos ->
+                    body.byteStream().use { input ->
+                        while (coroutineContext.isActive) {
+                            val read = input.read(buffer)
+                            if (read == -1) break
+                            fos.write(buffer, 0, read)
+                            aggregateDownloaded += read
+                            windowBytes += read
+
+                            val nowNs = System.nanoTime()
+                            val elapsedSec = (nowNs - windowStartNs) / 1_000_000_000.0
+                            if (elapsedSec >= 0.4) {
+                                val instant = windowBytes / elapsedSec
+                                smoothedSpeed = if (smoothedSpeed == 0.0) instant else (smoothedSpeed * 0.65 + instant * 0.35)
+                                windowBytes = 0L
+                                windowStartNs = nowNs
+                            }
+
+                            val nowMs = System.currentTimeMillis()
+                            if (nowMs - lastEmitMs >= 200L) {
+                                lastEmitMs = nowMs
+                                val eta = if (totalKnownBytes > aggregateDownloaded && smoothedSpeed > 1024.0) {
+                                    ((totalKnownBytes - aggregateDownloaded) / smoothedSpeed).toLong()
+                                } else null
+                                updatePhase(
+                                    spec.id,
+                                    DownloadPhase.Downloading(
+                                        bytesDownloaded = aggregateDownloaded,
+                                        totalBytes = totalKnownBytes,
+                                        speedBytesPerSec = smoothedSpeed,
+                                        etaSeconds = eta,
+                                        resumedFromBytes = fileStartBytes,
+                                        rangeSupported = isPartial,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                    fos.fd.sync()
+                }
+                if (!coroutineContext.isActive) {
+                    throw CancellationException("Download cancelled.")
+                }
+                if (outFile.exists()) outFile.delete()
+                if (!partFile.renameTo(outFile)) {
+                    partFile.copyTo(outFile, overwrite = true)
+                    partFile.delete()
+                }
+            }
+        }
+
+        updatePhase(spec.id, DownloadPhase.VerifyingArchive(aggregateDownloaded))
+        // Prepare 3-10s normalized WAV reference copies in references_3_10s/
+        GptSovitsManifestParser.prepareNormalizedReferences(stagingDir)
+
+        val targetDir = repository.getModelDir(spec.id)
+        val backupOld = File(repository.getModelsRootDir(), ".old-${spec.id.storageFolderName}")
+        if (backupOld.exists()) backupOld.deleteRecursively()
+        if (targetDir.exists()) {
+            if (!targetDir.renameTo(backupOld)) targetDir.deleteRecursively()
+        }
+        if (!stagingDir.renameTo(targetDir)) {
+            stagingDir.copyRecursively(targetDir, overwrite = true)
+            stagingDir.deleteRecursively()
+        }
+        if (backupOld.exists()) backupOld.deleteRecursively()
+
+        val postCheck = repository.inspectModel(spec)
+        if (!postCheck.isInstalled) {
+            throw IOException("Installed model verification failed. Missing: ${postCheck.missingFiles.joinToString()}")
+        }
+        updatePhase(spec.id, DownloadPhase.Completed)
+    }
+
+    private fun extractHuggingFaceRepoId(repoUrl: String): String {
+        val cleaned = repoUrl.trim().removeSuffix("/")
+        val marker = "huggingface.co/"
+        val idx = cleaned.indexOf(marker, ignoreCase = true)
+        if (idx >= 0) {
+            val tail = cleaned.substring(idx + marker.length)
+            val parts = tail.split("/").filter { it.isNotBlank() }
+            if (parts.size >= 2) {
+                return "${parts[0]}/${parts[1]}"
+            }
+        }
+        return "MekaHime/MekaHime_Amika"
     }
 
     private suspend fun executeDownloadAndInstall(spec: TtsModelSpec, downloadUrl: String) {

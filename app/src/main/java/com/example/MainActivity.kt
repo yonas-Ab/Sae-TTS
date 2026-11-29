@@ -3,8 +3,10 @@ package com.example
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -133,6 +135,14 @@ fun SaeBenchmarkRoot(
     LaunchedEffect(Unit) {
         viewModel.shareIntentEvents.collect { shareIntent ->
             runCatching { context.startActivity(shareIntent) }
+        }
+    }
+
+    val folderImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree(),
+    ) { treeUri ->
+        if (treeUri != null) {
+            viewModel.importModelsFromFolder(treeUri)
         }
     }
 
@@ -282,6 +292,7 @@ fun SaeBenchmarkRoot(
                             },
                             onVerifyAllModels = viewModel::verifyAllModels,
                             onClearAllPartials = viewModel::clearAllPartialDownloads,
+                            onImportFromFolder = { folderImportLauncher.launch(null) },
                             onDownloadLexicon = viewModel::downloadSharedLexicon,
                             onDeleteLexicon = viewModel::deleteSharedLexicon,
                         )
@@ -310,8 +321,11 @@ fun SaeBenchmarkRoot(
                             engineState = engineState,
                             playbackState = playbackState,
                             supertonicSteps = settings.supertonicSteps,
+                            gptSovitsEndpointUrl = settings.gptSovitsEndpointUrl,
                             onSelectModel = viewModel::selectSpeechTestModel,
                             onSelectSpeaker = viewModel::selectSpeechTestSpeaker,
+                            onSelectEmotionTag = viewModel::selectEmotionTag,
+                            onSelectLanguage = viewModel::selectSpeechLanguage,
                             onTextChange = viewModel::updateSpeechTestText,
                             onApplyPreset = viewModel::applySpeechTestPreset,
                             onAppendInlineTag = viewModel::appendInlineTagToSpeechText,
@@ -378,6 +392,8 @@ fun SaeBenchmarkRoot(
                             onThreadCountChange = viewModel::setThreadCount,
                             onSupertonicStepsChange = viewModel::setSupertonicSteps,
                             onThemeToggle = viewModel::setPreferDarkTheme,
+                            onGptSovitsEndpointSave = viewModel::setGptSovitsEndpointUrl,
+                            onGptSovitsLangChange = viewModel::setGptSovitsTextLang,
                             onClearAudioCache = viewModel::clearAudioOutputsCache,
                             onDownloadSharedLexicon = viewModel::downloadSharedLexicon,
                             onPhonemeTextChange = viewModel::runPhonemePreview,

@@ -3,6 +3,11 @@ package com.example.benchmark
 import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import java.io.File
 
 data class DeviceTelemetry(
@@ -23,6 +28,15 @@ data class DeviceTelemetry(
     val isArm64Supported: Boolean
         get() = supportedAbis.any { it.equals("arm64-v8a", ignoreCase = true) }
 }
+
+data class GenerationRamMeasurement<T>(
+    val value: T,
+    val rssBeforeMb: Double?,
+    val rssPeakDuringGenMb: Double?,
+    val rssAfterMb: Double?,
+    val rssDeltaMb: Double?,
+    val rssPeakDeltaMb: Double?,
+)
 
 class PerformanceMonitor(private val context: Context) {
 
@@ -53,6 +67,53 @@ class PerformanceMonitor(private val context: Context) {
     }
 
     fun readCurrentProcessRssMb(): Double? = readProcStatusMemoryMb().first
+
+    /**
+     * Samples process VmRSS every [sampleIntervalMs] while [block] runs to capture the real
+     * peak RAM during voice generation (`rssPeakDuringGenMb` & `rssPeakDeltaMb`).
+     */
+    suspend fun <T> measureDuringGeneration(
+        sampleIntervalMs: Long = 40L,
+        block: suspend () -> T,
+    ): GenerationRamMeasurement<T> = coroutineScope {
+        val rssBefore = readCurrentProcessRssMb()
+        var peakObserved = rssBefore
+        val lock = Any()
+
+        val samplerJob = launch(Dispatchers.IO) {
+            while (isActive) {
+                val sample = readCurrentProcessRssMb()
+                if (sample != null) {
+                    synchronized(lock) {
+                        peakObserved = if (peakObserved == null) sample else maxOf(peakObserved!!, sample)
+                    }
+                }
+                delay(sampleIntervalMs)
+            }
+        }
+
+        val outcome = try {
+            block()
+        } finally {
+            samplerJob.cancel()
+        }
+
+        val rssAfter = readCurrentProcessRssMb()
+        val peak = synchronized(lock) {
+            listOfNotNull(rssBefore, peakObserved, rssAfter).maxOrNull()
+        }
+        val deltaAfter = if (rssBefore != null && rssAfter != null) rssAfter - rssBefore else null
+        val deltaPeak = if (rssBefore != null && peak != null) peak - rssBefore else null
+
+        GenerationRamMeasurement(
+            value = outcome,
+            rssBeforeMb = rssBefore,
+            rssPeakDuringGenMb = peak,
+            rssAfterMb = rssAfter,
+            rssDeltaMb = deltaAfter,
+            rssPeakDeltaMb = deltaPeak,
+        )
+    }
 
     private fun readProcStatusMemoryMb(): Pair<Double?, Double?> {
         return try {

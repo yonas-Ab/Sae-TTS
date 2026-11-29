@@ -457,13 +457,18 @@ private fun MeasuredComparisonCard(
                     modifier = Modifier.weight(1f),
                 )
                 MetricTile(
-                    label = "RSS DELTA",
-                    value = result.rssDeltaMb?.let { String.format(Locale.US, "%+.1f MB", it) } ?: "N/A",
+                    label = "GEN PEAK RAM",
+                    value = (result.rssPeakDuringGenMb ?: result.rssAfterMb)?.let {
+                        String.format(Locale.US, "%.1f MB", it)
+                    } ?: "N/A",
+                    accent = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.weight(1f),
                 )
                 MetricTile(
-                    label = "PEAK RSS",
-                    value = result.rssAfterMb?.let { String.format(Locale.US, "%.0f MB", it) } ?: "N/A",
+                    label = "GEN DELTA",
+                    value = (result.rssPeakDeltaMb ?: result.rssDeltaMb)?.let {
+                        String.format(Locale.US, "%+.1f MB", it)
+                    } ?: "N/A",
                     modifier = Modifier.weight(1f),
                 )
             }

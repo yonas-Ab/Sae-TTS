@@ -20,6 +20,9 @@ data class TtsSynthesisOutput(
     val speakerId: Int,
     val speakerName: String,
     val isStreamingOutput: Boolean = false,
+    val resolvedEmotionTag: String? = null,
+    val serverRssBeforeMb: Double? = null,
+    val serverRssAfterMb: Double? = null,
 ) {
     val realTimeFactor: Double
         get() = if (audioDurationMs > 0L) synthesisTimeMs.toDouble() / audioDurationMs.toDouble() else 0.0

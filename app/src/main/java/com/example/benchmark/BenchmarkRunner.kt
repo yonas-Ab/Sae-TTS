@@ -26,6 +26,9 @@ class BenchmarkRunner(
         threadCount: Int,
         supertonicSteps: Int,
         presetName: String,
+        gptSovitsEndpointUrl: String = "http://127.0.0.1:9880",
+        gptSovitsTextLang: String = "en",
+        emotionTag: String? = null,
     ): Result<MeasuredSynthesisResult> {
         return runAndPersist(
             batchId = "",
@@ -37,6 +40,9 @@ class BenchmarkRunner(
             speed = speed,
             threadCount = threadCount,
             supertonicSteps = supertonicSteps,
+            gptSovitsEndpointUrl = gptSovitsEndpointUrl,
+            gptSovitsTextLang = gptSovitsTextLang,
+            emotionTag = emotionTag,
             releaseAfter = false,
         )
     }
@@ -48,6 +54,8 @@ class BenchmarkRunner(
         threadCount: Int,
         supertonicSteps: Int,
         presetName: String,
+        gptSovitsEndpointUrl: String = "http://127.0.0.1:9880",
+        gptSovitsTextLang: String = "en",
         onProgress: (ComparisonRunState.Running) -> Unit,
     ): ComparisonRunState {
         val batchId = UUID.randomUUID().toString()
@@ -96,6 +104,9 @@ class BenchmarkRunner(
                     speed = speed,
                     threadCount = threadCount,
                     supertonicSteps = supertonicSteps,
+                    gptSovitsEndpointUrl = gptSovitsEndpointUrl,
+                    gptSovitsTextLang = gptSovitsTextLang,
+                    emotionTag = null,
                     releaseAfter = true,
                 )
             } catch (ce: CancellationException) {
@@ -133,6 +144,9 @@ class BenchmarkRunner(
         speed: Float,
         threadCount: Int,
         supertonicSteps: Int,
+        gptSovitsEndpointUrl: String,
+        gptSovitsTextLang: String,
+        emotionTag: String?,
         releaseAfter: Boolean,
     ): Result<MeasuredSynthesisResult> {
         val spec = ModelManifest.byId(modelId)
@@ -141,26 +155,35 @@ class BenchmarkRunner(
             return Result.failure(IllegalArgumentException("Please enter text to synthesize."))
         }
 
-        val rssBefore = performanceMonitor.readCurrentProcessRssMb()
-        val extraParams = if (modelId == TtsModelId.SUPERTONIC_3_INT8) {
-            mapOf("num_steps" to supertonicSteps.toString(), "lang" to "en")
-        } else {
-            emptyMap()
+        val extraParams = when (modelId) {
+            TtsModelId.SUPERTONIC_3_INT8 -> mapOf("num_steps" to supertonicSteps.toString(), "lang" to "en")
+            TtsModelId.MEKAHIME_AMIKA -> buildMap {
+                put("endpoint_url", gptSovitsEndpointUrl)
+                put("text_lang", gptSovitsTextLang)
+                if (!emotionTag.isNullOrBlank()) put("emotion_tag", emotionTag)
+            }
+            else -> emptyMap()
         }
 
-        val synthResult = engineManager.synthesize(
-            modelId = modelId,
-            text = trimmed,
-            speakerId = speakerId,
-            speed = speed,
-            numThreads = threadCount,
-            extraParams = extraParams,
-        )
+        val ramMeasurement = performanceMonitor.measureDuringGeneration(sampleIntervalMs = 40L) {
+            engineManager.synthesize(
+                modelId = modelId,
+                text = trimmed,
+                speakerId = speakerId,
+                speed = speed,
+                numThreads = threadCount,
+                extraParams = extraParams,
+            )
+        }
 
+        val synthResult = ramMeasurement.value
         val result = synthResult.fold(
             onSuccess = { (loadedInfo, output) ->
-                val rssAfter = performanceMonitor.readCurrentProcessRssMb()
-                val rssDelta = if (rssBefore != null && rssAfter != null) rssAfter - rssBefore else null
+                val rssBefore = ramMeasurement.rssBeforeMb
+                val rssPeak = ramMeasurement.rssPeakDuringGenMb
+                val rssAfter = ramMeasurement.rssAfterMb
+                val rssDelta = ramMeasurement.rssDeltaMb
+                val rssPeakDelta = ramMeasurement.rssPeakDeltaMb
 
                 val wavName = "${modelId.storageFolderName}_${System.currentTimeMillis()}"
                 val wavFile = audioFileManager.savePcm16Wav(
@@ -196,6 +219,8 @@ class BenchmarkRunner(
                     rssDeltaMb = rssDelta,
                     wavFilePath = wavFile.absolutePath,
                     createdAtMs = System.currentTimeMillis(),
+                    rssPeakDuringGenMb = rssPeak,
+                    emotionTag = output.resolvedEmotionTag,
                 )
                 val rowId = benchmarkRepository.insertBenchmark(entity)
 
@@ -223,6 +248,10 @@ class BenchmarkRunner(
                         wavFilePath = wavFile.absolutePath,
                         samples = output.samples,
                         backendInfo = loadedInfo.backendInfo,
+                        rssPeakDuringGenMb = rssPeak,
+                        rssPeakDeltaMb = rssPeakDelta,
+                        resolvedEmotionTag = output.resolvedEmotionTag,
+                        textLang = if (modelId == TtsModelId.MEKAHIME_AMIKA) gptSovitsTextLang else "en",
                     ),
                 )
             },

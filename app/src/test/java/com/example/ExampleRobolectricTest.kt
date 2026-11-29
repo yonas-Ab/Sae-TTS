@@ -26,16 +26,19 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun modelStorageUsesAppSpecificExternalFilesModelsDir() {
+    fun modelStorageUsesDotSaeTtsModelsDir() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val repo = ModelRepository(context)
         val kittenDir = repo.getModelDir(TtsModelId.KITTEN_NANO_V08)
         val kokoroDir = repo.getModelDir(TtsModelId.KOKORO_EN_V019)
         val supertonicDir = repo.getModelDir(TtsModelId.SUPERTONIC_3_INT8)
+        val amikaDir = repo.getModelDir(TtsModelId.MEKAHIME_AMIKA)
 
-        assertTrue(kittenDir.absolutePath.endsWith("models${File.separator}kitten-nano-en-v0_8-int8"))
-        assertTrue(kokoroDir.absolutePath.endsWith("models${File.separator}kokoro-int8-en-v0_19"))
-        assertTrue(supertonicDir.absolutePath.endsWith("models${File.separator}supertonic-3-tts-int8"))
+        val expectedPrefix = ".Sae-tts${File.separator}models${File.separator}"
+        assertTrue(kittenDir.absolutePath.endsWith("${expectedPrefix}kitten-nano-en-v0_8-int8"))
+        assertTrue(kokoroDir.absolutePath.endsWith("${expectedPrefix}kokoro-int8-en-v0_19"))
+        assertTrue(supertonicDir.absolutePath.endsWith("${expectedPrefix}supertonic-3-tts-int8"))
+        assertTrue(amikaDir.absolutePath.endsWith("${expectedPrefix}mekahime-amika"))
     }
 
     @Test

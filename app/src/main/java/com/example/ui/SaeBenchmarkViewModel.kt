@@ -27,9 +27,13 @@ import com.example.data.SubjectiveRatingEntity
 import com.example.data.TtsModelId
 import com.example.phoneme.PhonemeAnalyzer
 import com.example.phoneme.PhonemeInvestigationReport
+import android.net.Uri
+import com.example.tts.EmotionReferenceEntry
 import com.example.tts.EngineState
+import com.example.tts.GptSovitsManifestParser
 import com.example.tts.TtsEngineManager
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,6 +45,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 data class SpeechTestUiState(
@@ -49,7 +54,11 @@ data class SpeechTestUiState(
         TtsModelId.KITTEN_NANO_V08 to 0,
         TtsModelId.KOKORO_EN_V019 to 0,
         TtsModelId.SUPERTONIC_3_INT8 to 0,
+        TtsModelId.MEKAHIME_AMIKA to 0,
     ),
+    val selectedEmotionTag: String = "neutral1",
+    val selectedLanguage: String = "en",
+    val availableEmotions: List<EmotionReferenceEntry> = emptyList(),
     val inputText: String = BenchmarkPresets.speechTestSentences.first().text,
     val selectedSentenceId: String = BenchmarkPresets.speechTestSentences.first().id,
     val speed: Float = 1.0f,
@@ -71,6 +80,7 @@ data class ComparisonUiState(
         TtsModelId.KITTEN_NANO_V08 to 0,
         TtsModelId.KOKORO_EN_V019 to 0,
         TtsModelId.SUPERTONIC_3_INT8 to 0,
+        TtsModelId.MEKAHIME_AMIKA to 0,
     ),
     val runState: ComparisonRunState = ComparisonRunState.Idle,
 )
@@ -82,6 +92,7 @@ data class StorageSummary(
     val audioCacheBytes: Long = 0L,
     val availableBytes: Long = 0L,
     val modelsRootPath: String = "",
+    val visibleCopyHintPath: String = "",
 )
 
 class SaeBenchmarkViewModel(application: Application) : AndroidViewModel(application) {
@@ -188,8 +199,16 @@ class SaeBenchmarkViewModel(application: Application) : AndroidViewModel(applica
             audioCacheBytes = audioBytes,
             availableBytes = avail,
             modelsRootPath = modelRepository.getModelsRootDir().absolutePath,
+            visibleCopyHintPath = modelRepository.getVisibleInternalStorageHintPath(),
         )
+        refreshAmikaEmotions()
         _deviceTelemetry.value = performanceMonitor.captureTelemetry()
+    }
+
+    private fun refreshAmikaEmotions() {
+        val emotionsFile = File(modelRepository.getModelDir(TtsModelId.MEKAHIME_AMIKA), "references/emotions.json")
+        val parsed = GptSovitsManifestParser.parseEmotionsJson(emotionsFile).values.toList()
+        _speechTestState.update { it.copy(availableEmotions = parsed) }
     }
 
     fun refreshDeviceTelemetry() {
@@ -282,6 +301,28 @@ class SaeBenchmarkViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
+    fun importModelsFromFolder(treeUri: Uri) {
+        viewModelScope.launch {
+            _toastEvents.tryEmit("Importing models into .Sae-tts/models...")
+            val result = withContext(Dispatchers.IO) {
+                val res = modelRepository.importModelsFromTreeUri(treeUri)
+                val amikaDir = modelRepository.getModelDir(TtsModelId.MEKAHIME_AMIKA)
+                if (amikaDir.exists()) {
+                    GptSovitsManifestParser.prepareNormalizedReferences(amikaDir)
+                }
+                res
+            }
+            refreshStorageAndModels()
+            if (result.importedModels.isNotEmpty()) {
+                _toastEvents.tryEmit(
+                    "Imported ${result.importedModels.joinToString()} (${result.copiedFilesCount} files).",
+                )
+            } else {
+                _toastEvents.tryEmit(result.skippedNote ?: "No matching model folders found.")
+            }
+        }
+    }
+
     // --- Speech Test ---
 
     fun selectSpeechTestModel(modelId: TtsModelId) {
@@ -316,6 +357,28 @@ class SaeBenchmarkViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
+    fun selectEmotionTag(tag: String, applyPrefixToText: Boolean = true) {
+        _speechTestState.update { current ->
+            val updatedText = if (applyPrefixToText) {
+                GptSovitsManifestParser.applyEmotionTagToInput(current.inputText, tag)
+            } else {
+                current.inputText
+            }
+            current.copy(
+                selectedEmotionTag = tag,
+                inputText = updatedText,
+                selectedSentenceId = "custom",
+                errorMessage = null,
+            )
+        }
+    }
+
+    fun selectSpeechLanguage(lang: String) {
+        val safe = if (lang in listOf("en", "ja", "zh")) lang else "en"
+        _speechTestState.update { it.copy(selectedLanguage = safe, errorMessage = null) }
+        viewModelScope.launch { settingsStore.setGptSovitsTextLang(safe) }
+    }
+
     fun updateSpeechSpeed(speed: Float) {
         _speechTestState.update { it.copy(speed = speed.coerceIn(0.6f, 1.6f)) }
     }
@@ -341,6 +404,9 @@ class SaeBenchmarkViewModel(application: Application) : AndroidViewModel(applica
                     threadCount = currentSettings.threadCount,
                     supertonicSteps = currentSettings.supertonicSteps,
                     presetName = presetLabel,
+                    gptSovitsEndpointUrl = currentSettings.gptSovitsEndpointUrl,
+                    gptSovitsTextLang = current.selectedLanguage,
+                    emotionTag = current.selectedEmotionTag,
                 )
                 refreshStorageAndModels()
                 result.onSuccess { measured ->
@@ -427,6 +493,8 @@ class SaeBenchmarkViewModel(application: Application) : AndroidViewModel(applica
                     threadCount = curSettings.threadCount,
                     supertonicSteps = curSettings.supertonicSteps,
                     presetName = presetLabel,
+                    gptSovitsEndpointUrl = curSettings.gptSovitsEndpointUrl,
+                    gptSovitsTextLang = curSettings.gptSovitsTextLang,
                     onProgress = { progress ->
                         _comparisonState.update { it.copy(runState = progress) }
                     },
@@ -588,6 +656,20 @@ class SaeBenchmarkViewModel(application: Application) : AndroidViewModel(applica
     fun setPreferDarkTheme(dark: Boolean) {
         viewModelScope.launch {
             settingsStore.setPreferDarkTheme(dark)
+        }
+    }
+
+    fun setGptSovitsEndpointUrl(url: String) {
+        viewModelScope.launch {
+            settingsStore.setGptSovitsEndpointUrl(url)
+            _toastEvents.tryEmit("GPT-SoVITS bridge URL updated.")
+        }
+    }
+
+    fun setGptSovitsTextLang(lang: String) {
+        viewModelScope.launch {
+            settingsStore.setGptSovitsTextLang(lang)
+            _speechTestState.update { it.copy(selectedLanguage = if (lang in listOf("en", "ja", "zh")) lang else "en") }
         }
     }
 

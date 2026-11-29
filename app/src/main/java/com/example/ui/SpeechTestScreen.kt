@@ -52,6 +52,7 @@ import com.example.data.InstalledModelStatus
 import com.example.data.ModelManifest
 import com.example.data.TtsModelId
 import com.example.tts.EngineState
+import com.example.tts.GptSovitsManifestParser
 import com.example.ui.components.AudioPlaybackDeck
 import com.example.ui.components.MetricTile
 import com.example.ui.components.formatMs
@@ -64,8 +65,11 @@ fun SpeechTestScreen(
     engineState: EngineState,
     playbackState: PlaybackState,
     supertonicSteps: Int,
+    gptSovitsEndpointUrl: String,
     onSelectModel: (TtsModelId) -> Unit,
     onSelectSpeaker: (TtsModelId, Int) -> Unit,
+    onSelectEmotionTag: (String, Boolean) -> Unit,
+    onSelectLanguage: (String) -> Unit,
     onTextChange: (String) -> Unit,
     onApplyPreset: (String) -> Unit,
     onAppendInlineTag: (String) -> Unit,
@@ -163,6 +167,102 @@ fun SpeechTestScreen(
                         }
                     }
 
+                    if (uiState.selectedModelId == TtsModelId.MEKAHIME_AMIKA) {
+                        val emotionTags = remember(uiState.availableEmotions) {
+                            if (uiState.availableEmotions.isNotEmpty()) {
+                                uiState.availableEmotions.map { it.tag }
+                            } else {
+                                GptSovitsManifestParser.fallbackEmotionTags
+                            }
+                        }
+                        var emotionMenuExpanded by remember { mutableStateOf(false) }
+
+                        Text(
+                            text = "Synthesis Language (uses ZH reference transcripts)",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            listOf("en" to "English", "ja" to "Japanese", "zh" to "Chinese").forEach { (code, label) ->
+                                FilterChip(
+                                    selected = uiState.selectedLanguage == code,
+                                    onClick = { onSelectLanguage(code) },
+                                    label = { Text(label) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("amika_lang_$code"),
+                                )
+                            }
+                        }
+
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(
+                                onClick = { emotionMenuExpanded = true },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("amika_emotion_dropdown"),
+                            ) {
+                                Text(
+                                    text = "Emotion Tag: 【${uiState.selectedEmotionTag}】 (${emotionTags.size} available)",
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Icon(Icons.Filled.ArrowDropDown, contentDescription = "Choose emotion tag")
+                            }
+                            DropdownMenu(
+                                expanded = emotionMenuExpanded,
+                                onDismissRequest = { emotionMenuExpanded = false },
+                            ) {
+                                emotionTags.forEach { tag ->
+                                    val entry = uiState.availableEmotions.firstOrNull { it.tag == tag }
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                if (entry != null && entry.promptText.isNotBlank()) {
+                                                    "【$tag】 ${entry.promptText.take(28)}"
+                                                } else {
+                                                    "【$tag】"
+                                                },
+                                            )
+                                        },
+                                        onClick = {
+                                            onSelectEmotionTag(tag, true)
+                                            emotionMenuExpanded = false
+                                        },
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Quick tags:", style = MaterialTheme.typography.labelMedium)
+                            emotionTags.take(12).forEach { tag ->
+                                SuggestionChip(
+                                    onClick = { onSelectEmotionTag(tag, true) },
+                                    label = { Text("【$tag】") },
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("amika_tag_chip_$tag"),
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = "GPT-SoVITS Bridge: $gptSovitsEndpointUrl (configure in Settings; falls back to neutral1 if tag unknown)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -236,7 +336,11 @@ fun SpeechTestScreen(
                     }
 
                     Text(
-                        text = "Note: Preset phrasing & punctuation test natural prosody only. None of these engines support an emotion-ID parameter.",
+                        text = if (uiState.selectedModelId == TtsModelId.MEKAHIME_AMIKA) {
+                            "MekaHime Amika routes 【emotion】 tags via references/emotions.json (defaulting to neutral1)."
+                        } else {
+                            "Note: Preset phrasing & punctuation test natural prosody only. Sherpa-ONNX engines do not use emotion-ID tags."
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -383,8 +487,27 @@ fun SpeechTestScreen(
                                 modifier = Modifier.weight(1f),
                             )
                         }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            MetricTile(
+                                label = "GEN PEAK RAM",
+                                value = (res.rssPeakDuringGenMb ?: res.rssAfterMb)?.let {
+                                    String.format(Locale.US, "%.1f MB", it)
+                                } ?: "N/A",
+                                accent = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.weight(1f),
+                            )
+                            MetricTile(
+                                label = "GEN RAM DELTA",
+                                value = (res.rssPeakDeltaMb ?: res.rssDeltaMb)?.let {
+                                    String.format(Locale.US, "%+.1f MB", it)
+                                } ?: "N/A",
+                                accent = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        val emotionNote = res.resolvedEmotionTag?.let { " • Emotion: 【$it】 (${res.textLang?.uppercase() ?: "EN"})" }.orEmpty()
                         Text(
-                            text = "${res.backendInfo} • ${res.sampleRate} Hz • Batch synthesis (TTFA = total synth time)",
+                            text = "${res.backendInfo} • ${res.sampleRate} Hz$emotionNote",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

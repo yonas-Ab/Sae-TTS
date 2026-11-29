@@ -75,6 +75,7 @@ private data class ModelDashboardStats(
     val totalAudioMs: Long,
     val avgRssDeltaMb: Double?,
     val maxRssMb: Double?,
+    val maxPeakGenRamMb: Double?,
 )
 
 private data class SubjectiveDashboardStats(
@@ -110,10 +111,12 @@ fun DashboardScreen(
             if (rows.isEmpty()) return@mapNotNull null
             val rssDeltas = rows.mapNotNull { it.rssDeltaMb }
             val rssAfters = rows.mapNotNull { it.rssAfterMb }
+            val peakGenRams = rows.mapNotNull { it.rssPeakDuringGenMb }
             val shortLabel = when (spec.id) {
                 TtsModelId.KITTEN_NANO_V08 -> "Kitten"
                 TtsModelId.KOKORO_EN_V019 -> "Kokoro"
                 TtsModelId.SUPERTONIC_3_INT8 -> "Supertonic"
+                TtsModelId.MEKAHIME_AMIKA -> "Amika"
             }
             ModelDashboardStats(
                 modelId = spec.id,
@@ -127,6 +130,7 @@ fun DashboardScreen(
                 totalAudioMs = rows.sumOf { it.audioDurationMs },
                 avgRssDeltaMb = if (rssDeltas.isNotEmpty()) rssDeltas.average() else null,
                 maxRssMb = rssAfters.maxOrNull(),
+                maxPeakGenRamMb = peakGenRams.maxOrNull(),
             )
         }
     }
@@ -642,7 +646,11 @@ private fun LatencyBreakdownCard(
                     }
 
                     val memText = buildString {
-                        item.avgRssDeltaMb?.let { append("Avg RSS Delta: ${String.format(Locale.US, "%+.1f MB", it)}") }
+                        item.maxPeakGenRamMb?.let { append("Peak Gen RAM: ${String.format(Locale.US, "%.1f MB", it)}") }
+                        item.avgRssDeltaMb?.let {
+                            if (isNotEmpty()) append(" • ")
+                            append("Avg RSS Delta: ${String.format(Locale.US, "%+.1f MB", it)}")
+                        }
                         item.maxRssMb?.let {
                             if (isNotEmpty()) append(" • ")
                             append("Max RSS: ${String.format(Locale.US, "%.0f MB", it)}")

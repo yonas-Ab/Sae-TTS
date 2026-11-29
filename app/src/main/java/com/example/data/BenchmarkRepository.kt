@@ -85,8 +85,8 @@ class BenchmarkRepository(
             "model_id", "model_name", "speaker_id", "speaker_name",
             "word_count", "char_count", "threads", "speed", "supertonic_steps",
             "cold_init", "init_ms", "ttfa_ms", "synthesis_ms", "audio_duration_ms",
-            "rtf", "sample_rate", "rss_before_mb", "rss_after_mb", "rss_delta_mb",
-            "subj_naturalness", "subj_expressiveness", "subj_character_identity",
+            "rtf", "sample_rate", "rss_before_mb", "rss_peak_during_gen_mb", "rss_after_mb", "rss_delta_mb",
+            "emotion_tag", "subj_naturalness", "subj_expressiveness", "subj_character_identity",
             "subj_pronunciation", "subj_overall", "subj_notes", "text",
         ).joinToString(",")
 
@@ -118,8 +118,10 @@ class BenchmarkRepository(
                     String.format(Locale.US, "%.4f", r.realTimeFactor),
                     r.sampleRate.toString(),
                     r.rssBeforeMb?.let { String.format(Locale.US, "%.2f", it) }.orEmpty(),
+                    r.rssPeakDuringGenMb?.let { String.format(Locale.US, "%.2f", it) }.orEmpty(),
                     r.rssAfterMb?.let { String.format(Locale.US, "%.2f", it) }.orEmpty(),
                     r.rssDeltaMb?.let { String.format(Locale.US, "%.2f", it) }.orEmpty(),
+                    csvEscape(r.emotionTag.orEmpty()),
                     subj?.naturalness?.toString().orEmpty(),
                     subj?.expressiveness?.toString().orEmpty(),
                     subj?.characterIdentity?.toString().orEmpty(),
@@ -169,8 +171,10 @@ class BenchmarkRepository(
             obj.put("realTimeFactor", r.realTimeFactor)
             obj.put("sampleRate", r.sampleRate)
             if (r.rssBeforeMb != null) obj.put("rssBeforeMb", r.rssBeforeMb)
+            if (r.rssPeakDuringGenMb != null) obj.put("rssPeakDuringGenMb", r.rssPeakDuringGenMb)
             if (r.rssAfterMb != null) obj.put("rssAfterMb", r.rssAfterMb)
             if (r.rssDeltaMb != null) obj.put("rssDeltaMb", r.rssDeltaMb)
+            if (!r.emotionTag.isNullOrBlank()) obj.put("emotionTag", r.emotionTag)
             obj.put("wavFilePath", r.wavFilePath ?: JSONObject.NULL)
             obj.put("createdAtMs", r.createdAtMs)
             benchmarksArray.put(obj)
