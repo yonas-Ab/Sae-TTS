@@ -203,7 +203,8 @@ class ModelDownloadManager(
                 if (relPath.isEmpty() || relPath.contains("..")) continue
                 // Mirror snapshot_download(..., ignore_patterns=["live2d/*"])
                 if (relPath == "live2d" || relPath.startsWith("live2d/")) continue
-                val size = obj.optLong("size", 0L).coerceAtLeast(0L)
+                val lfsSize = obj.optJSONObject("lfs")?.optLong("size", 0L) ?: 0L
+                val size = obj.optLong("size", 0L).takeIf { it > 0L } ?: lfsSize.coerceAtLeast(0L)
                 filesToFetch += HfFileEntry(relPath, size)
             }
         }
