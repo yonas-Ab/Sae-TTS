@@ -91,6 +91,12 @@ secrets {
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
 
+val robolectricRuntimeSdk: Configuration by configurations.creating {
+  isCanBeConsumed = false
+  isCanBeResolved = true
+  isTransitive = false
+}
+
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
 dependencies {
@@ -147,6 +153,7 @@ dependencies {
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)
   testImplementation(libs.robolectric)
+  robolectricRuntimeSdk("org.robolectric:android-all-instrumented:14-robolectric-10818077-i7")
   androidTestImplementation(platform(libs.androidx.compose.bom))
   androidTestImplementation(libs.androidx.compose.ui.test.junit4)
   androidTestImplementation(libs.androidx.espresso.core)
@@ -156,6 +163,24 @@ dependencies {
   debugImplementation(libs.androidx.compose.ui.tooling)
   "ksp"(libs.androidx.room.compiler)
   // "ksp"(libs.moshi.kotlin.codegen)
+}
+
+val robolectricDepsDir = layout.buildDirectory.dir("robolectric-deps")
+
+val prepareRobolectricDeps by tasks.registering(Sync::class) {
+  from(robolectricRuntimeSdk)
+  into(robolectricDepsDir)
+}
+
+tasks.withType<Test>().configureEach {
+  dependsOn(prepareRobolectricDeps)
+  val depsDirProvider = robolectricDepsDir
+  jvmArgumentProviders.add(CommandLineArgumentProvider {
+    listOf(
+      "-Drobolectric.offline=true",
+      "-Drobolectric.dependency.dir=${depsDirProvider.get().asFile.absolutePath}",
+    )
+  })
 }
 
 val sherpaOnnxAarFile = layout.projectDirectory.file("libs/sherpa-onnx-1.12.36.aar").asFile
