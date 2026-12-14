@@ -1,8 +1,13 @@
-# Sae TTS Benchmark
+# Local Neural TTS
 
-**Sae TTS Benchmark** is a native Kotlin + Jetpack Compose Android application for benchmarking offline neural Text-to-Speech (TTS) models on low-resource Android hardware (primary target: **TECNO Pop 8 / BG6**, Android 13 Go Edition, Unisoc T606 ARM64, 4 GB RAM, 720×1612).
+**Local Neural TTS** is a native Kotlin + Jetpack Compose Android application providing a general-purpose offline local HTTP streaming TTS server (`http://127.0.0.1:1212`) and offline voice-engine benchmark suite for low-resource Android hardware (primary target: **TECNO Pop 8 / BG6**, Android 13 Go Edition, Unisoc T606 ARM64, 4 GB RAM, 720×1612).
 
-It serves as the offline voice-engine evaluation tool for the **Sae** AI companion project using the official **sherpa-onnx** Android runtime (`OfflineTts`).
+Any local client or companion app (such as Sae Core) can stream audio chunks or single WAV clips completely offline over HTTP using **sherpa-onnx** and **ONNX Runtime**:
+
+- `GET /health` → HTTP 200 `{"status": "ok"}`
+- `POST /tts` → JSON `{"text": "...", "voice": "sae", "rate": 1.0, "pitch": 1.1, "stream": true}`
+  - `stream: true` returns `Content-Type: application/x-ndjson` flushing complete 44-byte RIFF WAV clips (`{"audio_base64": "...", "mime_type": "audio/wav"}`) as each phrase finishes.
+  - `stream: false` returns `Content-Type: audio/wav` with complete standalone WAV bytes.
 
 ---
 

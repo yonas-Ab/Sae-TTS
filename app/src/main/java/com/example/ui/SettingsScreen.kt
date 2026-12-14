@@ -3,6 +3,8 @@ package com.example.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.FaceRetouchingNatural
+import androidx.compose.material.icons.filled.Http
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -43,14 +46,18 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.EngineSettings
+import com.example.data.LocalServerStatus
+import com.example.data.TtsModelId
 import com.example.phoneme.PhonemeInvestigationReport
 import com.example.ui.components.StatusPill
 import com.example.ui.components.formatBytesHuman
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     settings: EngineSettings,
+    serverStatus: LocalServerStatus,
     availableStorageBytes: Long,
     audioCacheBytes: Long,
     lexiconStatus: String?,
@@ -60,6 +67,12 @@ fun SettingsScreen(
     onSupertonicStepsChange: (Int) -> Unit,
     onThemeToggle: (Boolean) -> Unit,
     onGptSovitsLangChange: (String) -> Unit,
+    onServerAutoStartToggle: (Boolean) -> Unit,
+    onServerBindAllToggle: (Boolean) -> Unit,
+    onServerModelOverrideChange: (String) -> Unit,
+    onServerSpeakerIdChange: (Int) -> Unit,
+    onStartServer: () -> Unit,
+    onStopServer: () -> Unit,
     onClearAudioCache: () -> Unit,
     onDownloadSharedLexicon: () -> Unit,
     onPhonemeTextChange: (String) -> Unit,
@@ -71,6 +84,167 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 720.dp),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Filled.Http, contentDescription = "HTTP TTS Server settings", modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Local HTTP Streaming Server (:1212)", style = MaterialTheme.typography.titleMedium)
+                        }
+                        StatusPill(
+                            text = if (serverStatus.isRunning) "LIVE" else "OFF",
+                            containerColor = if (serverStatus.isRunning) {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            },
+                            contentColor = if (serverStatus.isRunning) {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
+
+                    Text(
+                        text = "Endpoint: ${serverStatus.displayEndpoint} • GET /health & POST /tts (application/x-ndjson WAV chunks or audio/wav fallback).",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Auto-Start Server on App Launch", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                text = "Starts foreground service on http://127.0.0.1:1212 automatically",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = settings.serverAutoStart,
+                            onCheckedChange = onServerAutoStartToggle,
+                            modifier = Modifier.testTag("server_autostart_switch"),
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Expose on All Interfaces (0.0.0.0:1212)", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                text = "Off = local device only (127.0.0.1); On = accessible on local LAN",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = settings.serverBindAllInterfaces,
+                            onCheckedChange = onServerBindAllToggle,
+                            modifier = Modifier.testTag("server_bind_all_switch"),
+                        )
+                    }
+
+                    Text(
+                        text = "Default Server Model (for generic \"sae\" / default voice):",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    val modelChoices = listOf(
+                        "AUTO" to "Auto",
+                        TtsModelId.SUPERTONIC_3_INT8.name to "Supertonic",
+                        TtsModelId.KOKORO_EN_V019.name to "Kokoro",
+                        TtsModelId.KITTEN_NANO_V08.name to "Kitten",
+                        TtsModelId.MEKAHIME_AMIKA.name to "Amika",
+                    )
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        modelChoices.forEach { (key, label) ->
+                            FilterChip(
+                                selected = settings.serverModelOverride == key,
+                                onClick = { onServerModelOverrideChange(key) },
+                                label = { Text(label) },
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("server_model_chip_$key"),
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "Default Server Speaker ID: #${settings.serverSpeakerId}",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf(0, 1, 2, 3, 4).forEach { spkId ->
+                            FilterChip(
+                                selected = settings.serverSpeakerId == spkId,
+                                onClick = { onServerSpeakerIdChange(spkId) },
+                                label = { Text("#$spkId") },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("server_speaker_chip_$spkId"),
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(
+                            onClick = onStartServer,
+                            enabled = !serverStatus.isRunning,
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("settings_start_server_button"),
+                        ) {
+                            Text("Start :1212")
+                        }
+                        OutlinedButton(
+                            onClick = onStopServer,
+                            enabled = serverStatus.isRunning,
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("settings_stop_server_button"),
+                        ) {
+                            Text("Stop Server")
+                        }
+                    }
+                }
+            }
+        }
+
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),

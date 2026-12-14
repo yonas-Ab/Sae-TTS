@@ -143,7 +143,7 @@ class BenchmarkRepository(
         val ratings = ratingDao.getAllRatingsOnce()
 
         val root = JSONObject()
-        root.put("app", "Sae TTS Benchmark")
+        root.put("app", "Local Neural TTS")
         root.put("exportedAtMs", System.currentTimeMillis())
 
         val benchmarksArray = JSONArray()

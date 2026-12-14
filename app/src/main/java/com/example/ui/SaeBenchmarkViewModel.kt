@@ -13,25 +13,25 @@ import com.example.benchmark.ComparisonRunState
 import com.example.benchmark.DeviceTelemetry
 import com.example.benchmark.MeasuredSynthesisResult
 import com.example.benchmark.PerformanceMonitor
+import com.example.data.AppRuntimeContainer
 import com.example.data.BenchmarkDatabase
 import com.example.data.BenchmarkEntity
 import com.example.data.BenchmarkRepository
 import com.example.data.DownloadPhase
 import com.example.data.EngineSettings
 import com.example.data.InstalledModelStatus
+import com.example.data.LocalServerStatus
 import com.example.data.ModelDownloadManager
 import com.example.data.ModelManifest
-import com.example.data.ModelRepository
-import com.example.data.SettingsStore
 import com.example.data.SubjectiveRatingEntity
 import com.example.data.TtsModelId
 import com.example.phoneme.PhonemeAnalyzer
 import com.example.phoneme.PhonemeInvestigationReport
 import android.net.Uri
+import com.example.server.LocalTtsServerService
 import com.example.tts.EmotionReferenceEntry
 import com.example.tts.EngineState
 import com.example.tts.GptSovitsManifestParser
-import com.example.tts.TtsEngineManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -42,6 +42,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -97,11 +98,12 @@ data class StorageSummary(
 
 class SaeBenchmarkViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val modelRepository = ModelRepository(application)
-    private val settingsStore = SettingsStore(application)
+    private val container = AppRuntimeContainer.get(application)
+    private val modelRepository = container.modelRepository
+    private val settingsStore = container.settingsStore
     private val audioFileManager = AudioFileManager(application)
     private val audioPlayer = AudioPlayer(audioFileManager)
-    private val engineManager = TtsEngineManager(modelRepository)
+    private val engineManager = container.engineManager
     private val benchmarkDb = BenchmarkDatabase.getInstance(application)
     private val benchmarkRepository = BenchmarkRepository(application, benchmarkDb, audioFileManager)
     private val performanceMonitor = PerformanceMonitor(application)
@@ -123,6 +125,7 @@ class SaeBenchmarkViewModel(application: Application) : AndroidViewModel(applica
     val downloadStates: StateFlow<Map<TtsModelId, DownloadPhase>> = downloadManager.states
     val lexiconStatus: StateFlow<String?> = downloadManager.lexiconStatus
     val engineState: StateFlow<EngineState> = engineManager.state
+    val serverStatus: StateFlow<LocalServerStatus> = container.serverStatus
     val playbackState: StateFlow<PlaybackState> = audioPlayer.state
 
     val settings: StateFlow<EngineSettings> = settingsStore.settingsFlow.stateIn(
@@ -202,6 +205,7 @@ class SaeBenchmarkViewModel(application: Application) : AndroidViewModel(applica
             visibleCopyHintPath = modelRepository.getVisibleInternalStorageHintPath(),
         )
         refreshAmikaEmotions()
+        container.refreshServerVoicePreview()
         _deviceTelemetry.value = performanceMonitor.captureTelemetry()
     }
 
@@ -664,6 +668,56 @@ class SaeBenchmarkViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
+    // --- Local HTTP Server Controls ---
+
+    suspend fun autoStartServerIfEnabled() {
+        val currentSettings = settingsStore.settingsFlow.first()
+        if (currentSettings.serverAutoStart && !serverStatus.value.isRunning) {
+            LocalTtsServerService.start(getApplication())
+        }
+    }
+
+    fun startLocalServer() {
+        LocalTtsServerService.start(getApplication())
+        _toastEvents.tryEmit("Starting local TTS server on port 1212...")
+    }
+
+    fun stopLocalServer() {
+        LocalTtsServerService.stop(getApplication())
+        _toastEvents.tryEmit("Stopping local TTS server...")
+    }
+
+    fun setServerAutoStart(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsStore.setServerAutoStart(enabled)
+        }
+    }
+
+    fun setServerBindAllInterfaces(bindAll: Boolean) {
+        viewModelScope.launch {
+            settingsStore.setServerBindAllInterfaces(bindAll)
+            if (serverStatus.value.isRunning) {
+                LocalTtsServerService.start(getApplication(), bindAllInterfaces = bindAll)
+            }
+            val label = if (bindAll) "0.0.0.0:1212 (LAN + localhost)" else "127.0.0.1:1212 (localhost only)"
+            _toastEvents.tryEmit("Server bind target set to $label")
+        }
+    }
+
+    fun setServerModelOverride(overrideName: String) {
+        viewModelScope.launch {
+            settingsStore.setServerModelOverride(overrideName)
+            container.refreshServerVoicePreview()
+        }
+    }
+
+    fun setServerSpeakerId(speakerId: Int) {
+        viewModelScope.launch {
+            settingsStore.setServerSpeakerId(speakerId)
+            container.refreshServerVoicePreview()
+        }
+    }
+
     fun runPhonemePreview(text: String) {
         _phonemeInputText.value = text
         val sharedLex = modelRepository.getSharedLexiconFile().takeIf { it.exists() }
@@ -676,6 +730,8 @@ class SaeBenchmarkViewModel(application: Application) : AndroidViewModel(applica
     override fun onCleared() {
         super.onCleared()
         audioPlayer.release()
-        viewModelScope.launch { engineManager.unloadCurrentModel() }
+        if (!serverStatus.value.isRunning) {
+            viewModelScope.launch { engineManager.unloadCurrentModel() }
+        }
     }
 }

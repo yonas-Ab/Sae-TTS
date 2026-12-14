@@ -1,5 +1,8 @@
 package com.example
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -7,6 +10,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -113,6 +117,7 @@ fun SaeBenchmarkRoot(
     val downloadStates by viewModel.downloadStates.collectAsStateWithLifecycle()
     val lexiconStatus by viewModel.lexiconStatus.collectAsStateWithLifecycle()
     val engineState by viewModel.engineState.collectAsStateWithLifecycle()
+    val serverStatus by viewModel.serverStatus.collectAsStateWithLifecycle()
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val telemetry by viewModel.deviceTelemetry.collectAsStateWithLifecycle()
@@ -127,6 +132,10 @@ fun SaeBenchmarkRoot(
     val phonemeReport by viewModel.phonemeReport.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
+        viewModel.autoStartServerIfEnabled()
+    }
+
+    LaunchedEffect(Unit) {
         viewModel.toastEvents.collect { msg ->
             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
         }
@@ -136,6 +145,26 @@ fun SaeBenchmarkRoot(
         viewModel.shareIntentEvents.collect { shareIntent ->
             runCatching { context.startActivity(shareIntent) }
         }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { _ ->
+        viewModel.startLocalServer()
+    }
+
+    fun startServerWithNotificationCheck() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                return
+            }
+        }
+        viewModel.startLocalServer()
     }
 
     val folderImportLauncher = rememberLauncherForActivityResult(
@@ -151,13 +180,13 @@ fun SaeBenchmarkRoot(
     val isSecondaryScreen = isDetailRoute || isSettingsRoute
 
     val activeTitle = when {
-        currentDest?.hasRoute<DashboardRoute>() == true -> "Sae TTS Dashboard"
+        currentDest?.hasRoute<DashboardRoute>() == true -> "Local TTS Dashboard"
         currentDest?.hasRoute<ModelsRoute>() == true -> "Model Manager"
         currentDest?.hasRoute<SpeechRoute>() == true -> "Speech Test"
         currentDest?.hasRoute<CompareRoute>() == true -> "Model Comparison"
         currentDest?.hasRoute<HistoryRoute>() == true -> "Benchmark History"
         currentDest?.hasRoute<SettingsRoute>() == true -> "Settings & Phoneme Lab"
-        else -> "Sae TTS Benchmark"
+        else -> "Local Neural TTS"
     }
 
     fun navigateTopLevel(route: Any) {
@@ -261,9 +290,12 @@ fun SaeBenchmarkRoot(
                             storageSummary = storageSummary,
                             modelStatuses = modelStatuses,
                             engineState = engineState,
+                            serverStatus = serverStatus,
                             threadCount = settings.threadCount,
                             benchmarks = benchmarks,
                             ratings = ratings,
+                            onStartServer = ::startServerWithNotificationCheck,
+                            onStopServer = viewModel::stopLocalServer,
                             onRefreshTelemetry = viewModel::refreshDeviceTelemetry,
                             onNavigateToModels = { navigateTopLevel(ModelsRoute) },
                             onNavigateToSpeech = { navigateTopLevel(SpeechRoute) },
@@ -383,6 +415,7 @@ fun SaeBenchmarkRoot(
                     composable<SettingsRoute> {
                         SettingsScreen(
                             settings = settings,
+                            serverStatus = serverStatus,
                             availableStorageBytes = availableStorageBytes,
                             audioCacheBytes = audioCacheBytes,
                             lexiconStatus = lexiconStatus,
@@ -392,6 +425,12 @@ fun SaeBenchmarkRoot(
                             onSupertonicStepsChange = viewModel::setSupertonicSteps,
                             onThemeToggle = viewModel::setPreferDarkTheme,
                             onGptSovitsLangChange = viewModel::setGptSovitsTextLang,
+                            onServerAutoStartToggle = viewModel::setServerAutoStart,
+                            onServerBindAllToggle = viewModel::setServerBindAllInterfaces,
+                            onServerModelOverrideChange = viewModel::setServerModelOverride,
+                            onServerSpeakerIdChange = viewModel::setServerSpeakerId,
+                            onStartServer = ::startServerWithNotificationCheck,
+                            onStopServer = viewModel::stopLocalServer,
                             onClearAudioCache = viewModel::clearAudioOutputsCache,
                             onDownloadSharedLexicon = viewModel::downloadSharedLexicon,
                             onPhonemeTextChange = viewModel::runPhonemePreview,

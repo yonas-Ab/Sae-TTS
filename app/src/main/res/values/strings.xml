@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Sae TTS Benchmark</string>
+    <string name="app_name">Local Neural TTS</string>
     <string name="nav_dashboard">Dashboard</string>
     <string name="nav_models">Models</string>
     <string name="nav_speak">Speak</string>

@@ -19,10 +19,10 @@ import java.io.File
 class ExampleRobolectricTest {
 
     @Test
-    fun appNameMatchesSaeTtsBenchmark() {
+    fun appNameMatchesLocalNeuralTts() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val appName = context.getString(R.string.app_name)
-        assertEquals("Sae TTS Benchmark", appName)
+        assertEquals("Local Neural TTS", appName)
     }
 
     @Test

@@ -21,12 +21,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Http
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -53,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import com.example.benchmark.DeviceTelemetry
 import com.example.data.BenchmarkEntity
 import com.example.data.InstalledModelStatus
+import com.example.data.LocalServerStatus
 import com.example.data.ModelManifest
 import com.example.data.SubjectiveRatingEntity
 import com.example.data.TtsModelId
@@ -95,9 +100,12 @@ fun DashboardScreen(
     storageSummary: StorageSummary,
     modelStatuses: Map<TtsModelId, InstalledModelStatus>,
     engineState: EngineState,
+    serverStatus: LocalServerStatus,
     threadCount: Int,
     benchmarks: List<BenchmarkEntity>,
     ratings: List<SubjectiveRatingEntity>,
+    onStartServer: () -> Unit,
+    onStopServer: () -> Unit,
     onRefreshTelemetry: () -> Unit,
     onNavigateToModels: () -> Unit,
     onNavigateToSpeech: () -> Unit,
@@ -162,6 +170,16 @@ fun DashboardScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        item {
+            LocalHttpServerCard(
+                serverStatus = serverStatus,
+                onStartServer = onStartServer,
+                onStopServer = onStopServer,
+                onOpenSettings = onNavigateToSettings,
+                modifier = Modifier.widthIn(max = 720.dp),
+            )
+        }
+
         item {
             SystemRamGaugeCard(
                 telemetry = telemetry,
@@ -327,6 +345,157 @@ fun DashboardScreen(
         }
 
         item { Spacer(modifier = Modifier.height(12.dp)) }
+    }
+}
+
+@Composable
+private fun LocalHttpServerCard(
+    serverStatus: LocalServerStatus,
+    onStartServer: () -> Unit,
+    onStopServer: () -> Unit,
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val borderColor = if (serverStatus.isRunning) {
+        MaterialTheme.colorScheme.secondary.copy(alpha = 0.6f)
+    } else {
+        MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+    }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, borderColor),
+        shape = MaterialTheme.shapes.large,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Http,
+                        contentDescription = "Local HTTP TTS Server",
+                        tint = if (serverStatus.isRunning) {
+                            MaterialTheme.colorScheme.secondary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(22.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column {
+                        Text("Local HTTP Streaming Server", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = serverStatus.displayEndpoint,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+                StatusPill(
+                    text = if (serverStatus.isRunning) "RUNNING" else "STOPPED",
+                    containerColor = if (serverStatus.isRunning) {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    },
+                    contentColor = if (serverStatus.isRunning) {
+                        MaterialTheme.colorScheme.onSecondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            }
+
+            Text(
+                text = "Active Voice: ${serverStatus.activeVoiceLabel}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MetricTile(
+                    label = "REQUESTS",
+                    value = "${serverStatus.totalRequests}",
+                    accent = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f),
+                )
+                MetricTile(
+                    label = "NDJSON CHUNKS",
+                    value = "${serverStatus.totalChunksStreamed}",
+                    accent = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.weight(1f),
+                )
+                MetricTile(
+                    label = "LAST LATENCY",
+                    value = serverStatus.lastLatencyMs?.let { formatMs(it) } ?: "--",
+                    accent = MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            if (!serverStatus.lastError.isNullOrBlank()) {
+                Text(
+                    text = "Last server note: ${serverStatus.lastError}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (serverStatus.isRunning) {
+                    Button(
+                        onClick = onStopServer,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError,
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("dash_stop_server_button"),
+                    ) {
+                        Icon(Icons.Filled.Stop, contentDescription = "Stop HTTP TTS server", modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Stop Server")
+                    }
+                } else {
+                    Button(
+                        onClick = onStartServer,
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("dash_start_server_button"),
+                    ) {
+                        Icon(Icons.Filled.PlayArrow, contentDescription = "Start HTTP TTS server", modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Start Server")
+                    }
+                }
+                OutlinedButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("dash_server_config_button"),
+                ) {
+                    Icon(Icons.Filled.Settings, contentDescription = "Configure HTTP server", modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Configure")
+                }
+            }
+        }
     }
 }
 

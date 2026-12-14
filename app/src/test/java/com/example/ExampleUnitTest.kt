@@ -1,23 +1,43 @@
 package com.example
 
+import com.example.audio.WavAndAudioChunkProcessor
 import com.example.benchmark.BenchmarkPresets
 import com.example.data.ModelManifest
 import com.example.data.TtsModelId
 import com.example.phoneme.PhonemeAnalyzer
 import com.example.phoneme.VrmViseme
+import com.example.server.LocalTtsHttpServer
+import com.example.server.NoReadyModelException
+import com.example.server.SynthesizedAudioResult
+import com.example.server.TtsServerBackend
 import com.example.tts.EmotionReferenceEntry
 import com.example.tts.GptSovitsManifestParser
 import com.example.tts.TtsSynthesisOutput
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.BufferedOutputStream
+import java.io.BufferedReader
 import java.io.DataOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStreamReader
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.nio.file.Files
+import java.util.Base64
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.sin
 
 class ExampleUnitTest {
 
@@ -178,6 +198,198 @@ class ExampleUnitTest {
         } finally {
             tmpDir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun wavChunkProcessorSplitsTrimsPitchShiftsAndWritesValidRiffHeader() {
+        val chunks = WavAndAudioChunkProcessor.splitTextIntoFastSpeechChunks(
+            "【happy2】Hello Sae, welcome back today! Let's stream fast audio chunks smoothly.",
+            targetMaxWords = 5,
+        )
+        assertTrue("Expected >= 3 short chunks, got ${chunks.size}", chunks.size >= 3)
+        assertTrue(chunks.all { it.startsWith("【happy2】") })
+
+        val sampleRate = 24000
+        // 0.25s silence + 0.5s 440Hz tone + 0.25s silence
+        val total = sampleRate
+        val raw = FloatArray(total) { idx ->
+            if (idx in (sampleRate / 4) until (3 * sampleRate / 4)) {
+                (0.4 * sin(2.0 * Math.PI * 440.0 * idx / sampleRate)).toFloat()
+            } else {
+                0.0f
+            }
+        }
+        val trimmed = WavAndAudioChunkProcessor.trimDeadSilence(raw, sampleRate)
+        assertTrue("Expected silence trimmed (< 15000 samples), got ${trimmed.size}", trimmed.size in 11500..14500)
+
+        val shifted = WavAndAudioChunkProcessor.pitchShiftPreservingDuration(trimmed, sampleRate, 1.1f)
+        assertEquals(trimmed.size, shifted.size)
+
+        val wavBytes = WavAndAudioChunkProcessor.encodePcm16WavBytes(shifted, sampleRate)
+        assertValidPcm16RiffWav(wavBytes, expectedSampleRate = sampleRate)
+    }
+
+    @Test
+    fun localHttpServerHealthRespondsFastAndStreamsNdjsonWavChunks() {
+        val synthCalls = AtomicInteger(0)
+        val backend = object : TtsServerBackend {
+            override suspend fun synthesizeChunk(
+                text: String,
+                voice: String,
+                rate: Float,
+                pitch: Float,
+            ): SynthesizedAudioResult {
+                val callIndex = synthCalls.incrementAndGet()
+                // Hold briefly to confirm concurrent /health stays non-blocking
+                Thread.sleep(60L)
+                val sr = 24000
+                val samples = FloatArray(sr / 2) { i ->
+                    if (i in 1200 until (sr / 2 - 1200)) {
+                        (0.35 * sin(2.0 * Math.PI * (330.0 + callIndex * 40) * i / sr)).toFloat()
+                    } else {
+                        0f
+                    }
+                }
+                return SynthesizedAudioResult(
+                    samples = samples,
+                    sampleRate = sr,
+                    modelLabel = "TestModel ($voice)",
+                    speakerLabel = voice,
+                )
+            }
+
+            override fun currentVoiceSummary(): String = "TestModel"
+        }
+
+        val server = LocalTtsHttpServer(
+            bindHost = LocalTtsHttpServer.DEFAULT_HOST,
+            port = 0, // Ephemeral free port for test isolation
+            backend = backend,
+        )
+        server.start()
+        try {
+            val baseUrl = "http://127.0.0.1:${server.boundPort}"
+            val client = OkHttpClient.Builder()
+                .connectTimeout(3, TimeUnit.SECONDS)
+                .readTimeout(15, TimeUnit.SECONDS)
+                .build()
+
+            // 1. GET /health
+            val healthStart = System.nanoTime()
+            client.newCall(Request.Builder().url("$baseUrl/health").get().build()).execute().use { resp ->
+                assertEquals(200, resp.code)
+                val body = resp.body?.string().orEmpty()
+                val obj = Json.parseToJsonElement(body) as JsonObject
+                assertEquals("ok", obj["status"]?.jsonPrimitive?.content)
+            }
+            val healthMs = (System.nanoTime() - healthStart) / 1_000_000L
+            assertTrue("GET /health took ${healthMs}ms (>1000ms)", healthMs < 1000L)
+
+            // 2. POST /tts with optional defaults omitted (stream defaults to true, voice="sae", rate=1.0, pitch=1.1)
+            val streamReqBody = """{"text":"First phrase plays quickly. Second phrase follows seamlessly, and third finishes."}"""
+                .toRequestBody("application/json; charset=utf-8".toMediaType())
+            client.newCall(Request.Builder().url("$baseUrl/tts").post(streamReqBody).build()).execute().use { resp ->
+                assertEquals(200, resp.code)
+                val contentType = resp.header("Content-Type").orEmpty().lowercase()
+                assertTrue("Expected application/x-ndjson, got $contentType", contentType.startsWith("application/x-ndjson"))
+
+                val lines = BufferedReader(InputStreamReader(resp.body!!.byteStream(), Charsets.UTF_8))
+                    .lineSequence()
+                    .filter { it.isNotBlank() }
+                    .toList()
+                assertTrue("Expected >= 2 NDJSON chunks, got ${lines.size}", lines.size >= 2)
+
+                lines.forEachIndexed { idx, line ->
+                    val json = Json.parseToJsonElement(line) as JsonObject
+                    assertEquals("audio/wav", json["mime_type"]?.jsonPrimitive?.content)
+                    if (idx == 0) {
+                        assertNotNull(json["text"])
+                    } else {
+                        assertFalse("Follow-up chunk should omit unchanged 'text'", json.containsKey("text"))
+                    }
+                    val b64 = json["audio_base64"]!!.jsonPrimitive.content
+                    val wavBytes = Base64.getDecoder().decode(b64)
+                    assertValidPcm16RiffWav(wavBytes, expectedSampleRate = 24000)
+                }
+            }
+
+            // 3. POST /tts single-clip fallback (stream = false)
+            val singleReqBody = """{"text":"Single clip fallback test.","stream":false,"voice":"sae","rate":1.0,"pitch":1.0}"""
+                .toRequestBody("application/json; charset=utf-8".toMediaType())
+            client.newCall(Request.Builder().url("$baseUrl/tts").post(singleReqBody).build()).execute().use { resp ->
+                assertEquals(200, resp.code)
+                val contentType = resp.header("Content-Type").orEmpty().lowercase()
+                assertTrue("Expected audio/wav, got $contentType", contentType.startsWith("audio/wav"))
+                val wavBytes = resp.body!!.bytes()
+                assertValidPcm16RiffWav(wavBytes, expectedSampleRate = 24000)
+            }
+
+            // 4. POST /tts blank text -> HTTP 400 JSON error (never HTTP 200)
+            val badReqBody = """{"text":"   "}""".toRequestBody("application/json; charset=utf-8".toMediaType())
+            client.newCall(Request.Builder().url("$baseUrl/tts").post(badReqBody).build()).execute().use { resp ->
+                assertEquals(400, resp.code)
+                val body = resp.body?.string().orEmpty()
+                assertTrue(body.contains("error"))
+            }
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun localHttpServerReturns503WhenNoModelReady() {
+        val server = LocalTtsHttpServer(
+            bindHost = LocalTtsHttpServer.DEFAULT_HOST,
+            port = 0,
+            backend = object : TtsServerBackend {
+                override suspend fun synthesizeChunk(
+                    text: String,
+                    voice: String,
+                    rate: Float,
+                    pitch: Float,
+                ): SynthesizedAudioResult {
+                    throw NoReadyModelException("No model installed")
+                }
+
+                override fun currentVoiceSummary(): String = "None"
+            },
+        )
+        server.start()
+        try {
+            val client = OkHttpClient()
+            val req = Request.Builder()
+                .url("http://127.0.0.1:${server.boundPort}/tts")
+                .post("""{"text":"Hello"}""".toRequestBody("application/json".toMediaType()))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                assertEquals(503, resp.code)
+                val body = resp.body?.string().orEmpty()
+                assertTrue(body.contains("No model installed"))
+            }
+        } finally {
+            server.stop()
+        }
+    }
+
+    private fun assertValidPcm16RiffWav(wavBytes: ByteArray, expectedSampleRate: Int) {
+        assertTrue("WAV shorter than 44-byte RIFF header: ${wavBytes.size}", wavBytes.size > 44)
+        assertEquals("RIFF", String(wavBytes, 0, 4, Charsets.US_ASCII))
+        assertEquals("WAVE", String(wavBytes, 8, 4, Charsets.US_ASCII))
+        assertEquals("fmt ", String(wavBytes, 12, 4, Charsets.US_ASCII))
+        assertEquals("data", String(wavBytes, 36, 4, Charsets.US_ASCII))
+        val bb = ByteBuffer.wrap(wavBytes).order(ByteOrder.LITTLE_ENDIAN)
+        val riffChunkSize = bb.getInt(4)
+        val audioFormat = bb.getShort(20).toInt()
+        val channels = bb.getShort(22).toInt()
+        val sampleRate = bb.getInt(24)
+        val bitsPerSample = bb.getShort(34).toInt()
+        val dataSize = bb.getInt(40)
+        assertEquals(wavBytes.size - 8, riffChunkSize)
+        assertEquals(1, audioFormat)
+        assertEquals(1, channels)
+        assertEquals(expectedSampleRate, sampleRate)
+        assertEquals(16, bitsPerSample)
+        assertEquals(wavBytes.size - 44, dataSize)
     }
 
     private fun writeSilenceWav(file: File, sampleRate: Int, durationSec: Double) {

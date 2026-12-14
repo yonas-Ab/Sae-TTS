@@ -1,6 +1,6 @@
 {
-  "name": "Sae TTS Benchmark",
-  "description": "Offline neural text-to-speech benchmarking tool for low-resource Android devices using sherpa-onnx (Kitten Nano, Kokoro, and Supertonic-3).",
+  "name": "Local Neural TTS",
+  "description": "Offline local HTTP streaming TTS server (http://127.0.0.1:1212) and neural voice engine benchmark tool for Android using sherpa-onnx and ONNX Runtime.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
